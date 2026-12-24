@@ -2,7 +2,7 @@
 
 A voice role-play for aged care students. Margaret is a fictional 82-year-old with mild memory loss who doesn't want a shower. You knock on her door, talk to her out loud, and get short feedback on communication, consent and dignity.
 
-![Margaret in her room, with her bedroom door open](docs/visit.png)
+![Margaret in her armchair with her bedroom door wide open, looking sad as she says something about the shower bothers her](docs/visit.png)
 
 Margaret isn't real, and no real student or resident data was used to build or test this.
 
