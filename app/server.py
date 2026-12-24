@@ -88,6 +88,13 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
     limit = DemoLimit(cfg.max_demo_visits_per_day)
     app = FastAPI(title="Margaret")
 
+    @app.middleware("http")
+    async def always_current(request, call_next):
+        """Browsers may keep a copy, but must check it is still the latest before using it."""
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
     @app.get("/api/config")
     def config() -> dict:
         providers = [{"id": k, "label": v["label"]} for k, v in PROVIDERS.items()]

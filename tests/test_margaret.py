@@ -646,3 +646,10 @@ def test_long_replies_are_split_where_the_voice_service_needs_it():
     assert " ".join(pieces) == text.strip() and all(len(p) <= 185 for p in pieces) and len(pieces) > 1
     assert split("Come in, dear.") == ["Come in, dear."]
     assert all(len(p) <= 185 for p in split("word " * 100))
+
+
+@pytest.mark.parametrize("path", ["/", "/static/app.js", "/api/config"])
+def test_browsers_never_use_an_old_copy_of_the_page(path):
+    model = ModelConfig("http://localhost", "m", "k")
+    answer = TestClient(create_app(Settings(model, model, model), make_llm=lambda *_: FakeLLM())).get(path)
+    assert answer.status_code == 200 and answer.headers["cache-control"] == "no-cache"
