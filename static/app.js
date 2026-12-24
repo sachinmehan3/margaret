@@ -168,7 +168,8 @@ async function record(interrupted) {
   const done = (message) => { ear.active = null; ear.latched = false; showListening(false); if (message) status(message); };
   $("talk-label").textContent = "One moment";
   try {
-    if (!ear.mic?.active) ear.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    // "default" is the computer's own choice. Without it, Brave can pick a different microphone. Safari and Firefox ignore it.
+    if (!ear.mic?.active) ear.mic = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: "default", echoCancellation: true, noiseSuppression: true } });
   } catch (error) {
     done(error.name === "NotFoundError" ? "No microphone found. Plug one in, or type instead."
       : "The microphone is blocked. Allow it for this page in your browser's settings, or type instead.");
