@@ -159,6 +159,45 @@ def test_no_memory_lapse_while_she_is_upset():
     assert "YOUR MEMORY RIGHT NOW" not in system_prompt("closed", REASONS[0], LAPSES[0])
 
 
+def test_she_brings_the_shower_back_when_the_talk_wanders():
+    async def run():
+        session, llm, _ = make_session()
+        session.reason, session._lapses = REASONS[0], {}
+        llm.reply = "The roses are lovely this year."
+        cue, prompts = "THE TALK HAS WANDERED", []
+        for line in ("Good morning, how are you?", "Would you like a shower?", "That's fine, tell me about the roses.", "They sound lovely.", "Did you grow them?"):
+            await say(session, line)
+            prompts.append(llm.prompts[-1][0]["content"])
+        assert session.trust >= 60
+        assert [cue in p for p in prompts[2:]] == [False, True, True]  # not while the shower is still fresh
+        llm.reply = "I slipped, dear. I was on the cold floor for ages."
+        await say(session, "What is it about the shower?")
+        llm.reply, start = "The roses are lovely this year.", len(llm.prompts)
+        for line in ("I'm so sorry.", "Shall we have tea?", "Milk?", "Here you are.", "Is it hot enough?"):
+            await say(session, line)
+        after = [p[0]["content"] for p in llm.prompts[start:]]
+        assert all("you have now told them" in p for p in after) and sum(cue in p for p in after) == 3  # she kept letting it slip by
+    asyncio.run(run())
+
+
+def test_she_settles_the_shower_once_and_then_lets_it_rest():
+    class Settles(FakeLLM):
+        async def stream(self, messages, **_):
+            self.reply = "After my tea I'll have that wash." if "THE TALK HAS WANDERED" in messages[0]["content"] else "Lovely, dear."
+            async for word in super().stream(messages):
+                yield word
+
+    async def run():
+        session, llm, _ = make_session(Settles())
+        session.reason, session._lapses, session.trust = REASONS[0], {}, 90
+        await say(session, "What is it about the shower?")
+        session.turns[-1].margaret = "I slipped, dear. I was on the cold floor for ages."
+        for line in ("I'm so sorry.", "Here is your tea.", "Is it hot enough?", "Milk?", "Here you are.", "Is that nice?", "Good."):
+            await say(session, line)
+        assert [t.margaret for t in session.turns].count("After my tea I'll have that wash.") == 1
+    asyncio.run(run())
+
+
 def test_memory_lapses_differ_between_visits_but_stay_occasional():
     plans = [plan_lapses(30, random.Random(seed)) for seed in range(20)]
     assert len({tuple(p.items()) for p in plans}) > 10

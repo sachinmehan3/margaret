@@ -23,7 +23,7 @@ from typing import Awaitable, Callable
 from . import trust as trust_rules
 from .coach import give_feedback
 from .face import face, is_troubled
-from .persona import OPENING_LINE, REASONS, Reason, plan_lapses, system_prompt
+from .persona import OPENING_LINE, REASONS, Reason, about_washing, has_told, has_wandered, plan_lapses, system_prompt
 from .text import SentenceChunker, clean_for_speech
 from .trust import Speech
 from .watcher import BAD_SIGNALS, Manner, Safety, check_safety, read_manner
@@ -78,6 +78,7 @@ class Session:
         self._quiet_until = 0
         self._unchecked = 0  # lines in a row that nothing could check
         self._lapses = plan_lapses(max_turns, random.Random())
+        self._settling: list[Turn] = []  # when she was asked to come back to the shower after explaining herself
 
     # What the page can ask for --------------------------------------------
 
@@ -176,7 +177,7 @@ class Session:
             self.trust = turn.trust_after = trust_rules.apply(self.trust, turn.manner, turn.speech)
             stage_after = trust_rules.stage(self.trust)
             hurt = trust_rules.change(turn.manner, turn.speech) < 0
-            await self._send_mood(face(stage_after, hurt, turn.number in self._lapses))
+            await self._send_mood(face(stage_after, hurt, bool(self._moment(turn, stage_after)["lapse"])))
 
             turn.draft_used = stage_after == stage_before
             if not turn.draft_used:
@@ -217,8 +218,21 @@ class Session:
         await self.send({"type": "pause", "turn": turn.number, "level": level, "voice": "guide", "text": text})
         return True
 
+    def _moment(self, turn: Turn, stage: str) -> dict:
+        """What is particular to this reply: has she explained herself, has the talk drifted, does her memory slip?"""
+        lines = self.transcript(before=turn.number)
+        told = has_told(self.reason, [text for who, text in lines if who == "margaret"])
+        wandered = stage == "open" and has_wandered([text for _, text in lines] + [turn.student])
+        if wandered and told and turn not in self._settling:
+            # Once is enough, or she would be nagging. But if she let it slip by, she gets another chance or two.
+            wandered = len(self._settling) < 3 and not any(about_washing(t.margaret) for t in self._settling)
+            if wandered:
+                self._settling.append(turn)
+        # Forgetting what they were talking about would only take her further away.
+        return {"told": told, "wandered": wandered, "lapse": None if wandered else self._lapses.get(turn.number)}
+
     def _start_reply(self, turn: Turn, stage: str) -> tuple[asyncio.Task, asyncio.Queue]:
-        messages = [{"role": "system", "content": system_prompt(stage, self.reason, self._lapses.get(turn.number))}, *self._history(turn)]
+        messages = [{"role": "system", "content": system_prompt(stage, self.reason, **self._moment(turn, stage))}, *self._history(turn)]
         queue: asyncio.Queue = asyncio.Queue()
 
         async def write() -> None:

@@ -8,6 +8,7 @@ once she trusts the student: a model cannot let slip what it has not been told.
 from __future__ import annotations
 
 import random
+import re
 from dataclasses import dataclass
 
 OPENING_LINE = "Hello? Who's that at the door?"
@@ -119,22 +120,54 @@ def plan_lapses(turns: int, rng: random.Random) -> dict[int, str]:
     return plan
 
 
-def system_prompt(stage: str, reason: Reason, lapse: str | None = None) -> str:
+_WASHING = re.compile(r"\b(shower|wash|bath|basin|bother|freshen)", re.I)
+
+
+def has_told(reason: Reason, her_lines: list[str]) -> bool:
+    return any(re.search(reason.telling, line, re.I) for line in her_lines)
+
+
+def about_washing(line: str) -> bool:
+    return bool(_WASHING.search(line))
+
+
+def has_wandered(lines: list[str]) -> bool:
+    """Has the shower dropped out of the conversation? Takes the last few lines, whoever said them."""
+    return len(lines) >= 3 and not any(about_washing(line) for line in lines[-3:])
+
+
+def system_prompt(stage: str, reason: Reason, lapse: str | None = None, told: bool = False, wandered: bool = False) -> str:
     parts = [WHO_SHE_IS, STAGES[stage]]
     if stage == "wary":
         parts.append(f"If they ask kindly, you may let slip that {reason.hint}. Say no more than that.")
     if stage == "open":
+        if told:
+            parts.append(f"YOUR REAL REASON, which you have now told them\n{reason.story} Do not tell it all again.")
+        else:
+            parts.append(
+                f"YOUR REAL REASON, which you have kept to yourself\n{reason.story} "
+                "Part of you would like to be asked. Until you have told them, keep coming back to it: say there is something about "
+                "the shower that bothers you, without saying what, and see whether they ask. If they do ask what it is or why, answer "
+                "them there and then: say what happened, simply and in your own words, and tell them more if they ask again. "
+                "You know exactly what it is, so never say you cannot explain it. If they let it pass, do not explain."
+            )
         parts.append(
-            f"YOUR REAL REASON, which you have kept to yourself\n{reason.story} "
-            "Part of you would like to be asked. Until you have told them, keep coming back to it: say there is something about "
-            "the shower that bothers you, without saying what, and see whether they ask. If they ask, tell them, a little at a "
-            "time, in your own words. If they let it pass, do not explain."
-        )
-        parts.append(
-            "WHAT YOU MIGHT ACCEPT\nOnly if they have asked you and listened, you may agree to something that answers your worry: "
-            f"{reason.accept}, a wash at the basin instead, or trying again after tea. "
+            "WHAT YOU WOULD ACCEPT\nIf they have heard your reason and offer something that answers it, say yes to that, now or after "
+            f"your tea, and let them hear that you are relieved. What would answer it: {reason.accept}, or a wash at the basin instead. "
+            "If what they offer does not answer it, say what would. If they have not heard your reason, do not agree to a shower. "
             "Being left alone today is also a perfectly good ending, and you are grateful if they accept that."
         )
+        if wandered and told:
+            parts.append(
+                "THE TALK HAS WANDERED\nIn this reply, answer them in a few words, then settle the matter of the shower yourself. "
+                "If they offered something that answers your worry, say you will try it that way, and when. If they did not, say what "
+                "would make it all right. If they have agreed to leave it for today, thank them for that instead."
+            )
+        elif wandered:
+            parts.append(
+                "THE TALK HAS WANDERED\nIn this reply, answer them in a few words, then bring up the shower again yourself. "
+                f"Say it still bothers you, and let slip that {reason.hint}. Put it differently from last time, do not say what happened, and stop there so they can ask."
+            )
     if stage != "closed":
         parts.append(DOOR)
         # When she is upset she stays on the point, so a lapse would feel false.
