@@ -3,6 +3,8 @@
 const $ = (id) => document.getElementById(id);
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const synth = window.speechSynthesis;
+// Safari has speech recognition too, but it is unreliable and can depend on Siri being on.
+const browserHears = Boolean(Recognition) && /Chrome|Chromium|Edg\//.test(navigator.userAgent);
 
 const state = {
   socket: null,
@@ -101,11 +103,23 @@ function knockSound() {
 
 // --------------------------------------------------------------- listening
 
-const ear = { active: null, wanted: false, pressedAt: 0, latched: false };
+const ear = { active: null, pressedAt: 0, latched: false, browserFailed: false, serverHears: false, mic: null, last: null };
+const MAX_RECORDING_MS = 60000;
+
+// Chrome and Edge turn speech into text themselves. Other browsers record it for the server to do.
+function howToListen() {
+  const canRecord = ear.serverHears && window.MediaRecorder && navigator.mediaDevices?.getUserMedia;
+  if (browserHears && !ear.browserFailed) return "browser";
+  if (canRecord) return "record";
+  return Recognition && !ear.browserFailed ? "browser" : null;
+}
 
 function startListening() {
   if (ear.active || state.typing || document.body.dataset.screen !== "visit") return;
+  const how = howToListen();
+  if (!how) { setTyping(true); status("Voice input isn't available in this browser, so you can type here instead."); return; }
   const interrupted = cutIn();
+  if (how === "record") { record(interrupted); return; }
   const rec = new Recognition();
   rec.lang = "en-AU";
   rec.continuous = true;
@@ -125,14 +139,14 @@ function startListening() {
     ear.latched = false;
     showListening(false);
     if (text) {
-      const seconds = (ended - began) / 1000, words = text.split(" ").length;
-      // Short bursts give silly numbers, so only measure a proper sentence.
-      const wpm = words >= 8 && seconds > 1.5 ? Math.round((words / seconds) * 60) : null;
-      sendLine(text, wpm, interrupted);
+      sendLine(text, wordsPerMinute(text, (ended - began) / 1000), interrupted);
+    } else if (["service-not-allowed", "network", "language-not-supported"].includes(problem) && ear.serverHears) {
+      ear.browserFailed = true; // some browsers have the feature but block it, so record instead
+      status("Your browser couldn't turn that into text. Hold the button and say it again.");
     } else {
       status({
         "not-allowed": "The microphone is blocked. Allow it in your browser's address bar, or type instead.",
-        "service-not-allowed": "This browser won't turn speech into text. Use Chrome or Edge, or type instead.",
+        "service-not-allowed": "This browser won't turn speech into text. Type instead, or try Chrome or Edge.",
         "audio-capture": "No microphone found. Plug one in, or type instead.",
         network: "Speech recognition couldn't connect. Try again, or type instead.",
       }[problem] ?? "Nothing was heard. Hold the button while you speak.");
@@ -140,6 +154,69 @@ function startListening() {
   };
   ear.active = rec;
   try { rec.start(); showListening(true); } catch { ear.active = null; }
+}
+
+async function record(interrupted) {
+  const job = { stop() { job.released = true; if (job.recorder?.state === "recording") job.recorder.stop(); } };
+  ear.active = job;
+  const done = (message) => { ear.active = null; ear.latched = false; showListening(false); if (message) status(message); };
+  $("talk-label").textContent = "One moment";
+  try {
+    if (!ear.mic?.active) ear.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (error) {
+    done(error.name === "NotFoundError" ? "No microphone found. Plug one in, or type instead."
+      : "The microphone is blocked. Allow it for this page in your browser's settings, or type instead.");
+    return;
+  }
+  // The first time, the browser asks for permission and they let go of the button to answer.
+  if (job.released || document.body.dataset.screen !== "visit") { done("The microphone is ready. Hold the button while you speak."); return; }
+
+  const kind = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"].find((k) => MediaRecorder.isTypeSupported(k));
+  const recorder = job.recorder = new MediaRecorder(ear.mic, kind ? { mimeType: kind, audioBitsPerSecond: 48000 } : {});
+  const parts = [], began = performance.now(), limit = setTimeout(stopListening, MAX_RECORDING_MS);
+  recorder.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+  recorder.onstop = async () => {
+    clearTimeout(limit);
+    const seconds = (performance.now() - began) / 1000;
+    if (navigator.maxTouchPoints > 1) closeMic(); // phones play her voice quietly while the microphone is open
+    done("");
+    if (seconds < 0.5 || document.body.dataset.screen !== "visit") { status("Nothing was heard. Hold the button while you speak."); return; }
+    ear.last = { seconds, interrupted };
+    status("One moment");
+    const recording = await new Blob(parts).arrayBuffer();
+    if (await isSilent(recording.slice(0))) { ear.last = null; state.releasedAt = null; status("Nothing was heard. Hold the button while you speak."); return; }
+    const bytes = new Uint8Array(recording);
+    let raw = "";
+    for (let i = 0; i < bytes.length; i += 32768) raw += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    send({ type: "audio", mime: recorder.mimeType || kind || "", data: btoa(raw) });
+  };
+  recorder.start();
+  showListening(true);
+  if (ear.latched) $("talk-label").textContent = "Listening, tap to stop";
+}
+
+// Given silence, speech-to-text makes up words such as "Thank you", so silence is never sent.
+async function isSilent(recording) {
+  try {
+    const sound = (await new OfflineAudioContext(1, 1, 16000).decodeAudioData(recording)).getChannelData(0);
+    for (let i = 0; i + 800 <= sound.length; i += 800) { // 50 milliseconds at a time
+      let total = 0;
+      for (let j = i; j < i + 800; j++) total += sound[j] * sound[j];
+      if (Math.sqrt(total / 800) > 0.006) return false;
+    }
+    return true;
+  } catch { return false; } // if it can't be checked, let the server try
+}
+
+function closeMic() {
+  ear.mic?.getTracks().forEach((track) => track.stop());
+  ear.mic = null;
+}
+
+function wordsPerMinute(text, seconds) {
+  const words = text.split(" ").length;
+  // Short bursts give silly numbers, so only measure a proper sentence.
+  return words >= 8 && seconds > 1.5 ? Math.round((words / seconds) * 60) : null;
 }
 
 function stopListening() {
@@ -210,6 +287,14 @@ const handlers = {
     voice.say(e.text, e.voice, e.turn);
   },
   turn_end() {},
+  heard(e) {
+    if (document.body.dataset.screen !== "visit" || !ear.last) return;
+    const { seconds, interrupted } = ear.last;
+    ear.last = null;
+    if (e.text) sendLine(e.text, wordsPerMinute(e.text, seconds), interrupted);
+    else { state.releasedAt = null; status("Nothing was heard. Hold the button while you speak."); }
+  },
+  not_heard() { ear.last = null; state.releasedAt = null; status("That couldn't be turned into text. Try again, or type instead."); },
   pause(e) {
     voice.stop();
     status("");
@@ -259,6 +344,11 @@ async function knock() {
   $("intro-message").textContent = "";
   $("knock").disabled = true;
   document.body.classList.add("knocking");
+  if (synth && !browserHears) { // Safari only allows speech later if some was started by a click
+    const quiet = new SpeechSynthesisUtterance(" ");
+    quiet.volume = 0;
+    synth.speak(quiet);
+  }
   knockSound();
   try {
     await connect();
@@ -270,7 +360,7 @@ async function knock() {
     showScreen("visit");
     status("You knock and wait.");
     send({ type: "start", ...state.provider });
-    if (!Recognition) { setTyping(true); status("Voice input needs Chrome or Edge, so you can type here instead."); }
+    if (!howToListen()) { setTyping(true); status("Voice input isn't available in this browser, so you can type here instead."); }
   } catch {
     $("intro-message").textContent = "The app's server isn't answering. Check your internet and knock again.";
   } finally {
@@ -281,6 +371,7 @@ async function knock() {
 
 function showScreen(name) {
   document.body.dataset.screen = name;
+  if (name !== "visit") { ear.last = null; closeMic(); }
   if (name === "intro") document.body.dataset.stage = "shut";
   window.scrollTo(0, 0);
 }
@@ -396,6 +487,10 @@ function showReport(e) {
 
 async function loadConfig() {
   const config = await (await fetch("/api/config")).json();
+  ear.serverHears = config.speech;
+  $("how-heard").textContent = howToListen() === "record"
+    ? "While you hold the button, the page records you. The recording goes to Groq to be turned into text, and this app doesn't keep it."
+    : "Your browser turns your speech into text, and Chrome and Edge use their own online services to do it.";
   const options = config.providers.map((p) => new Option(`${p.label}, with my own key`, p.id));
   if (config.demo) options.unshift(new Option("Demo, no key needed", "demo"));
   $("provider").replaceChildren(...options);

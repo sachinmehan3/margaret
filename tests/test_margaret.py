@@ -424,7 +424,7 @@ def test_the_backup_takes_over_when_the_main_provider_stops_working():
         return [await llm.ask_json([]) for _ in range(2)], await asyncio.gather(llm.ask_json([]), llm.ask_json([]))
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("app.llm._client", fake_client)
+        patch.setattr("app.llm.make_client", fake_client)
         asyncio.run(go(ModelConfig("http://backup.test", "b", "k")))
         assert asked == ["main.test"] + ["backup.test"] * 4  # it does not go back and fail again
         with pytest.raises(AuthenticationError):
@@ -469,3 +469,37 @@ def test_a_whole_visit_over_the_websocket():
         assert feedback["enough"] and len(feedback["journey"]) == 2 and feedback["stats"]["turns"] == 2
         ws.send_json({"type": "start", "provider": "demo"})
         assert "used up" in until("start_failed")["text"]
+
+
+class FakeEar:
+    """Stands in for the speech service. Returns one real sentence and one made up from silence."""
+
+    def __init__(self, broken=False):
+        self.audio = self.transcriptions = self
+        self.broken, self.files = broken, []
+
+    async def create(self, file, **_):
+        if self.broken:
+            raise TimeoutError
+        self.files.append(file)
+        part = lambda text, silent: type("Segment", (), {"text": text, "no_speech_prob": silent})()
+        return type("Answer", (), {"text": "", "segments": [part(" Hello Margaret.", 0.01), part(" Thank you.", 0.95)]})()
+
+
+@pytest.mark.parametrize("mime,broken,expected", [
+    ("audio/webm;codecs=opus", False, {"type": "heard", "text": "Hello Margaret."}),
+    ("audio/mp4", False, {"type": "heard", "text": "Hello Margaret."}),  # Safari
+    ("text/html", False, {"type": "not_heard"}),
+    ("audio/webm", True, {"type": "not_heard"}),
+])
+def test_recordings_become_text_for_browsers_that_cannot_do_it(mime, broken, expected):
+    model, ear = ModelConfig("http://localhost", "m", "k"), FakeEar(broken)
+    app = create_app(Settings(model, model, model, speech=model), make_llm=lambda *_: FakeLLM(), speech_client=ear)
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "audio", "mime": mime, "data": "AAAA"})  # ignored: no visit has started
+        ws.send_json({"type": "start"})
+        while ws.receive_json()["type"] != "turn_end":
+            pass
+        ws.send_json({"type": "audio", "mime": mime, "data": "AAAA"})
+        assert ws.receive_json() == expected
+    assert len(ear.files) == (expected["type"] == "heard")

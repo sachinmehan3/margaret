@@ -40,6 +40,7 @@ class Settings:
     max_turns: int = 30
     max_demo_visits_per_day: int = 100
     allow_custom_base_url: bool = False
+    speech: ModelConfig | None = None  # turns recordings into text for Safari and Firefox
 
 
 def _env(name: str, default: str = "") -> str:
@@ -63,6 +64,13 @@ def load_settings() -> Settings:
     if _env("BACKUP_API_KEY") and _env("BACKUP_MODEL"):
         backup = ModelConfig(base_url=_env("BACKUP_BASE_URL", PROVIDERS["groq"]["base_url"]), api_key=_env("BACKUP_API_KEY"), model=_env("BACKUP_MODEL"))
 
+    # Groq also turns speech into text, so a Groq key is enough for both jobs.
+    speech = None
+    groq = PROVIDERS["groq"]["base_url"]
+    speech_key = _env("SPEECH_API_KEY") or next((k for url, k in ((_env("BACKUP_BASE_URL", groq), _env("BACKUP_API_KEY")), (base_url, api_key)) if url == groq and k), "")
+    if speech_key:
+        speech = ModelConfig(base_url=_env("SPEECH_BASE_URL", groq), api_key=speech_key, model=_env("SPEECH_MODEL", "whisper-large-v3-turbo"))
+
     def model(name: str) -> ModelConfig:
         return ModelConfig(base_url=base_url, api_key=api_key, model=_env(name, margaret), backup=backup)
 
@@ -74,5 +82,6 @@ def load_settings() -> Settings:
         price_output_per_m=_price("PRICE_OUTPUT_PER_M"),
         max_turns=int(_env("MAX_TURNS", "30")),
         max_demo_visits_per_day=int(_env("MAX_DEMO_VISITS_PER_DAY", "100")),
+        speech=speech,
         allow_custom_base_url=_env("ALLOW_CUSTOM_BASE_URL").lower() in ("1", "true", "yes"),
     )

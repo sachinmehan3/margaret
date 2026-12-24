@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 import random
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -16,7 +18,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, PROVIDERS, ModelConfig, Settings, load_settings
-from .llm import LLM, Usage
+from .ear import transcribe
+from .llm import LLM, Usage, make_client
 from .persona import pick_reason
 from .session import Session, explain
 from .trust import Speech
@@ -24,6 +27,8 @@ from .trust import Speech
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("margaret.server")
+
+MAX_RECORDINGS_PER_VISIT = 60
 
 STATIC_DIR: Path = BASE_DIR / "static"
 
@@ -72,8 +77,10 @@ def number(value) -> float | None:
     return float(value) if isinstance(value, (int, float)) and 0 < value < 1000 else None
 
 
-def create_app(settings: Settings | None = None, make_llm=LLM) -> FastAPI:
+def create_app(settings: Settings | None = None, make_llm=LLM, speech_client=None) -> FastAPI:
     cfg = settings or load_settings()
+    if cfg.speech and speech_client is None:
+        speech_client = make_client(cfg.speech)
     demo_ready = bool(cfg.margaret.api_key and cfg.margaret.model)
     limit = DemoLimit(cfg.max_demo_visits_per_day)
     app = FastAPI(title="Margaret")
@@ -84,7 +91,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM) -> FastAPI:
         if cfg.allow_custom_base_url:
             providers.append({"id": "custom", "label": "Another server"})
         host = urlparse(cfg.margaret.base_url).hostname or ""
-        return {"demo": demo_ready, "demo_host": host, "providers": providers}
+        return {"demo": demo_ready, "demo_host": host, "providers": providers, "speech": speech_client is not None}
 
     @app.get("/")
     def index() -> FileResponse:
@@ -103,6 +110,8 @@ def create_app(settings: Settings | None = None, make_llm=LLM) -> FastAPI:
         session: Session | None = None
         usage = Usage()
         own_key = False
+        recordings = 0
+        hearing: asyncio.Task | None = None
         reasons_met: list[str] = []  # so a second visit is a new conversation
 
         async def send(event: dict) -> None:
@@ -112,6 +121,16 @@ def create_app(settings: Settings | None = None, make_llm=LLM) -> FastAPI:
                 await ws.send_json(event)
             except (RuntimeError, WebSocketDisconnect):
                 pass  # the page was closed
+
+        async def hear(msg: dict) -> None:
+            started = time.perf_counter()
+            try:
+                text = await transcribe(speech_client, cfg.speech.model, str(msg.get("mime") or ""), str(msg.get("data") or ""))
+                log.info("speech to text took %.1fs for %d KB", time.perf_counter() - started, len(str(msg.get("data"))) // 1365)
+                await send({"type": "heard", "text": text})
+            except Exception as exc:
+                log.warning("speech to text failed: %s", type(exc).__name__)
+                await send({"type": "not_heard"})
 
         async def start(msg: dict) -> Session | None:
             nonlocal own_key
@@ -148,6 +167,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM) -> FastAPI:
                     if session:
                         await session.close()
                     usage.__init__()
+                    recordings = 0
                     try:
                         session = await start(msg)
                     except ValueError as exc:
@@ -160,6 +180,15 @@ def create_app(settings: Settings | None = None, make_llm=LLM) -> FastAPI:
                 elif kind == "said":
                     speech = Speech(number(msg.get("words_per_minute")), bool(msg.get("interrupted")))
                     await session.student_said(str(msg.get("text") or ""), speech)
+                elif kind == "audio":
+                    # In its own task, so "I need to stop" never waits for it.
+                    if hearing:
+                        hearing.cancel()
+                    recordings += 1
+                    if speech_client and recordings <= MAX_RECORDINGS_PER_VISIT:
+                        hearing = asyncio.create_task(hear(msg))
+                    else:
+                        await send({"type": "not_heard"})
                 elif kind == "interrupted":
                     if isinstance(msg.get("turn"), int):
                         await session.interrupted(msg["turn"], str(msg.get("heard") or "")[:2000])
@@ -172,6 +201,8 @@ def create_app(settings: Settings | None = None, make_llm=LLM) -> FastAPI:
         except (WebSocketDisconnect, ValueError):
             pass
         finally:
+            if hearing:
+                hearing.cancel()
             if session:
                 await session.close()
 

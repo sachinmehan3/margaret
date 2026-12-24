@@ -31,7 +31,7 @@ student speaks
 | Coach | Writes the feedback. Quotes the student never said are thrown away. | `app/coach.py` |
 | Session | Runs one visit: early drafts, interruptions and memory. | `app/session.py` |
 
-Speech recognition and voices come from the browser, so there is no audio bill. Her reply is drafted while the checks run, and nothing reaches the student until the safety check has passed.
+Her voice comes from the browser, and so does speech recognition in Chrome and Edge, so most visits have no audio cost. Safari and Firefox can't be relied on for that, so there the page records the student while they hold the button and Whisper on Groq turns it into text (`app/ear.py`). Her reply is drafted while the checks run, and nothing reaches the student until the safety check has passed.
 
 ## How it was tested
 
@@ -53,7 +53,8 @@ The tests that need no key run with `pytest`. The ones that call a model are in 
 - It only sees words. A student who hides how they feel will probably not be noticed, which is why the stop button is always there.
 - The feedback is written by AI and can get details wrong. It should support a trainer, not replace one, and never decide a pass or fail.
 - Most testing used text and AI-played students. It needs testing with real students and trainers.
-- Voice input needs Chrome or Edge, which send speech to their own online services. Typing works everywhere.
+- Speech always goes to an online service to become text: the browser's own in Chrome and Edge, or Groq elsewhere. Recording adds about a second. It was tested in Brave, and in Edge set up to behave like Safari and Firefox, but not yet on a real Mac.
+- Groq's free plan allows about 100 recordings a day. Typing always works.
 
 ## Run it
 

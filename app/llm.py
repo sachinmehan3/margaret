@@ -64,7 +64,7 @@ def parse_json(text: str) -> dict:
     raise ValueError("no JSON object in the model's reply")
 
 
-def _client(cfg: ModelConfig) -> AsyncOpenAI:
+def make_client(cfg: ModelConfig) -> AsyncOpenAI:
     headers = {}
     if "api.anthropic.com" in cfg.base_url:
         headers = {"x-api-key": cfg.api_key, "anthropic-version": "2023-06-01"}
@@ -83,7 +83,7 @@ class LLM:
         self.cfg = cfg
         self.usage = usage or Usage()
         self._dropped: set[str] = set()  # settings this model turned out not to accept
-        self.client = _client(cfg)
+        self.client = make_client(cfg)
 
     def _use_backup(self) -> bool:
         """Switch to the second provider for the rest of the visit. False if there isn't one."""
@@ -91,7 +91,7 @@ class LLM:
             return False
         log.warning("main provider failed, switching to the backup")
         self.cfg, self._dropped = self.cfg.backup, set()
-        self.client = _client(self.cfg)
+        self.client = make_client(self.cfg)
         return True
 
     def _adapt(self, kwargs: dict) -> dict:
