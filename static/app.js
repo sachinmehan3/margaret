@@ -798,9 +798,10 @@ async function showVoiceLeft() {
   try {
     const v = await (await fetch("/api/voice-status")).json();
     const wait = v.back_in_minutes >= 90 ? `${Math.round(v.back_in_minutes / 60)} hours` : `${Math.max(1, v.back_in_minutes)} minutes`;
-    const left = v.left === null ? `${v.name} is ready. The lines she has left today will show here after she first speaks.`
-      : `${v.name} has about ${v.left} of ${v.per_day} lines left today` + (v.ready ? `, enough for about ${v.visits} ${v.visits === 1 ? "visit" : "visits"}.`
-        : `. New visits will use your browser's voice for about ${wait}.`);
+    const visits = `${v.visits} more ${v.visits === 1 ? "visit" : "visits"} today`;
+    const left = !v.ready ? `${v.name} is resting, so visits use your browser's voice for now. She should be back in about ${wait}.`
+      : v.exact ? `${v.name} can speak for about ${visits}.`
+        : `${v.name} is ready, for up to ${visits}. It may be fewer, because her service only says how much is left once it runs out.`;
     const ago = v.problem_minutes_ago < 1 ? "just now" : v.problem_minutes_ago < 90 ? `${v.problem_minutes_ago} minutes ago` : `${Math.round(v.problem_minutes_ago / 60)} hours ago`;
     $("voice-left").textContent = left + (v.problem ? ` Last problem: ${v.problem.toLowerCase()} (${ago}).` : "");
   } catch { $("voice-left").textContent = ""; }

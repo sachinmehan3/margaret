@@ -55,7 +55,7 @@ The tests that need no key run with `pytest`. The ones that call a model are in 
 - It only sees words. A student who hides how they feel will probably not be noticed, which is why the stop button is always there.
 - The feedback is written by AI and can get details wrong. It should support a trainer, not replace one, and never decide a pass or fail.
 - Most testing used text and AI-played students. It needs testing with real students and trainers.
-- Groq's free plan allows about 100 spoken lines a day, or roughly 10 visits. After that Margaret uses the browser's voice, which sounds different on each computer. Orpheus has no Australian or older voice.
+- Groq's free plan allows 3,600 spoken letters a day, or about 6 visits. After that Margaret uses the browser's voice, which sounds different on each computer. Orpheus has no Australian or older voice.
 - Speech always goes to an online service to become text: the browser's own in Chrome and Edge, or Groq and Bedrock elsewhere. Recording adds about a second. It was tested in Brave, and in Edge set up to behave like Safari and Firefox, but not yet on a real Mac.
 
 ## Run it

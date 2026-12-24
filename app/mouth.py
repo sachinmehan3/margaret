@@ -1,6 +1,6 @@
 """Margaret's voice: Orpheus on Groq, which sounds far more human than most browsers do.
 
-The free plan allows about 100 lines a day, so each reply is one request, and a visit
+The free plan allows 3,600 letters and 100 lines a day, so each reply is one request, and a visit
 only starts with this voice if there is enough left to finish it. When it can't be
 used, the page reads the same words with the browser's own voice.
 
@@ -17,7 +17,8 @@ import time
 from .persona import OPENING_LINE
 
 MAX_CHARS = 200  # the most the service accepts
-A_VISIT_NEEDS = 12  # lines
+A_VISIT_LINES, A_VISIT_LETTERS = 12, 600  # a seven-line visit used 586 letters
+A_LINE_LETTERS = 80
 DAY_S = 86_400
 SLOW_S, GIVE_UP_S = 3.0, 7.0  # most lines take 1 to 2 seconds, but a few take 5 or more
 
@@ -41,35 +42,40 @@ def split(text: str) -> list[str]:
 class Mouth:
     def __init__(self, client, model: str, voice: str) -> None:
         self.client, self.model, self.voice = client.with_options(max_retries=0), model, voice
-        self.left: float | None = None  # lines left today, as last reported
-        self.per_day, self.told_at, self.rest_until = 100.0, 0.0, 0.0
+        # The free plan has two daily limits. Every answer says how many lines are left, but the
+        # letters are only mentioned when they run out, so until then this counts its own.
+        self.left, self.per_day, self.told_at = 100.0, 100.0, time.monotonic()
+        self.letters, self.letters_per_day, self.counted_at, self.exact = 3600.0, 3600.0, time.monotonic(), False
+        self.rest_until = 0.0
         self.misses = 0  # lines in a row that could not be made
         self.problem, self.problem_at = "", 0.0
         self._opening: bytes | None = None
 
-    def lines_left(self) -> float | None:
-        """The allowance comes back little by little through the day, so work out what it is now."""
-        if self.left is None:
-            return None
+    def lines_left(self) -> float:
+        """Both allowances come back little by little through the day, so work out what they are now."""
         return min(self.per_day, self.left + (time.monotonic() - self.told_at) * self.per_day / DAY_S)
 
-    def can_speak(self, lines: int = 1) -> bool:
-        left = self.lines_left()
-        return time.monotonic() >= self.rest_until and (left is None or left >= lines)
+    def letters_left(self) -> float:
+        return min(self.letters_per_day, self.letters + (time.monotonic() - self.counted_at) * self.letters_per_day / DAY_S)
+
+    def can_speak(self) -> bool:
+        return time.monotonic() >= self.rest_until and self.lines_left() >= 1 and self.letters_left() >= A_LINE_LETTERS
 
     def ready(self) -> bool:
         """Is there enough left for a whole visit?"""
-        return self.can_speak(A_VISIT_NEEDS)
+        return self.can_speak() and self.lines_left() >= A_VISIT_LINES and self.letters_left() >= A_VISIT_LETTERS
 
     def status(self) -> dict:
         """For Settings, so anyone can see why Margaret is or isn't using this voice."""
-        left, now = self.lines_left(), time.monotonic()
-        short = 0 if left is None else max(0.0, A_VISIT_NEEDS - left)
+        now, lines, letters = time.monotonic(), self.lines_left(), self.letters_left()
+        wait = max(
+            self.rest_until - now, 0,
+            (A_VISIT_LINES - lines) * DAY_S / self.per_day, (A_VISIT_LETTERS - letters) * DAY_S / self.letters_per_day,
+        )
         return {
-            "name": self.voice.title(), "ready": self.ready(),
-            "left": None if left is None else int(left), "per_day": int(self.per_day),
-            "visits": None if left is None else int(left // A_VISIT_NEEDS),
-            "back_in_minutes": round(max(short * DAY_S / self.per_day, self.rest_until - now, 0) / 60),
+            "name": self.voice.title(), "ready": self.ready(), "exact": self.exact,
+            "visits": int(min(lines / A_VISIT_LINES, letters / A_VISIT_LETTERS)),
+            "letters": int(letters), "letters_per_day": int(self.letters_per_day), "back_in_minutes": round(wait / 60),
             "problem": self.problem, "problem_minutes_ago": round((now - self.problem_at) / 60) if self.problem else None,
         }
 
@@ -79,11 +85,14 @@ class Mouth:
         try:
             audio = await self._make(text)
         except Exception as exc:
-            limited = getattr(exc, "status_code", None) == 429
+            limited, out_of_letters = getattr(exc, "status_code", None) == 429, self._read_letters(exc)
             self.misses += 1
-            self.problem = "The daily or per-minute limit was reached" if limited else "The voice service took too long" if _slow(exc) else "The voice service refused or failed"
+            self.problem = (
+                "Today's free allowance ran out" if out_of_letters or self.lines_left() < 1 else "The voice service was asked too often"
+                if limited else "The voice service took too long" if _slow(exc) else "The voice service refused or failed"
+            )
             self.problem_at = time.monotonic()
-            if limited or self.misses >= 2:
+            if not out_of_letters and (limited or self.misses >= 2):
                 self.rest_until = time.monotonic() + max(_wait_asked(exc), 0 if limited else 60)
             raise
         self.misses = 0
@@ -127,7 +136,16 @@ class Mouth:
             self._note(getattr(getattr(exc, "response", None), "headers", None))
             raise
         self._note(answer.headers)
+        self.letters, self.counted_at = max(0.0, self.letters_left() - len(text)), time.monotonic()
         return answer.content
+
+    def _read_letters(self, exc: Exception) -> bool:
+        """The refusal says exactly how many letters were used today, by every copy of the app together."""
+        found = re.search(r"tokens per day.*?Limit (\d+), Used (\d+)", str(exc), re.DOTALL)
+        if found:
+            limit, used = map(float, found.groups())
+            self.letters_per_day, self.letters, self.counted_at, self.exact = limit, max(0.0, limit - used), time.monotonic(), True
+        return found is not None
 
     def _note(self, headers) -> None:
         try:

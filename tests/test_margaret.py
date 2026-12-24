@@ -648,7 +648,7 @@ def test_a_slow_line_is_asked_for_again(monkeypatch):
         return mouth.status()
 
     status = asyncio.run(run())
-    assert status["ready"] and status["left"] == 40 and status["visits"] == 3 and not status["problem"]
+    assert status["ready"] and status["visits"] == 3 and status["letters"] == 3600 - len("Come in, dear.") and not status["problem"]
 
 
 def test_settings_can_explain_why_she_is_not_using_her_ai_voice():
@@ -662,7 +662,7 @@ def test_settings_can_explain_why_she_is_not_using_her_ai_voice():
         return mouth.status()
 
     few = asyncio.run(run(FakeVoice(left=5)))
-    assert not few["ready"] and few["left"] == 5 and few["back_in_minutes"] > 60
+    assert not few["ready"] and few["visits"] == 0 and few["back_in_minutes"] > 60
     slow = asyncio.run(run(FakeVoice(broken=True)))
     assert not slow["ready"] and slow["problem"] == "The voice service took too long" and slow["back_in_minutes"] == 1
 
@@ -739,3 +739,33 @@ def test_she_does_not_smile_while_working_up_to_her_reason(line):
 
 def test_long_dashes_become_a_pause():
     assert clean_for_speech("Mind the step\u2014it\u2019s a trip hazard.") == "Mind the step, it\u2019s a trip hazard."
+
+
+def test_running_out_of_letters_is_noticed_and_explained():
+    class Refusal(Exception):
+        status_code = 429
+
+    class OutOfLetters(FakeVoice):
+        async def create(self, input, **_):
+            self.asked.append(input)
+            raise Refusal("Rate limit reached on tokens per day (TPD): Limit 3600, Used 3585, Requested 92. Please try again in 30m48s.")
+
+    fake = OutOfLetters()
+    with visit_with_voice(fake) as ws:
+        ws.send_json({"type": "start"})
+        assert "data" not in until(ws, "clip")[-1]
+        ws.send_json({"type": "said", "text": "How are you feeling?"})
+        assert "clips" not in until(ws, "turn_end")[-1]  # no point asking again, so there is no wait
+        tried = len(fake.asked)
+        ws.send_json({"type": "start"})
+        assert "clips" not in until(ws, "turn_end")[-1] and len(fake.asked) == tried
+
+    async def run():
+        mouth = Mouth(OutOfLetters(), "m", "diana")
+        with pytest.raises(Refusal):
+            await mouth.say("Come in, dear.")
+        return mouth.status()
+
+    status = asyncio.run(run())
+    assert status["exact"] and not status["ready"] and status["letters"] == 15 and status["problem"] == "Today's free allowance ran out"
+    assert 230 < status["back_in_minutes"] < 240  # about four hours until there is enough for a whole visit
