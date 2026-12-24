@@ -3,6 +3,9 @@
 The free plan allows about 100 lines a day, so each reply is one request, and a visit
 only starts with this voice if there is enough left to finish it. When it can't be
 used, the page reads the same words with the browser's own voice.
+
+Orpheus can take directions such as [sad], but in a listening test the plain voice already
+fitted the words, and directions made her sound like she was acting. So none are used.
 """
 
 from __future__ import annotations
@@ -12,10 +15,9 @@ import time
 
 from .persona import OPENING_LINE
 
-MAX_CHARS = 185  # the service allows 200, and the direction needs a few
+MAX_CHARS = 200  # the most the service accepts
 A_VISIT_NEEDS = 12  # lines
 DAY_S = 86_400
-DIRECTIONS = {"open": "[warm] "}  # she sounds natural without one, so only the change is marked
 
 
 def split(text: str) -> list[str]:
@@ -48,12 +50,12 @@ class Mouth:
             return False
         return self.left is None or self.left + (now - self.told_at) * self.per_day / DAY_S >= A_VISIT_NEEDS
 
-    async def say(self, text: str, stage: str = "wary") -> bytes:
+    async def say(self, text: str) -> bytes:
         if text == OPENING_LINE and self._opening:
             return self._opening
         try:
             answer = await self.client.audio.speech.with_raw_response.create(
-                model=self.model, voice=self.voice, input=DIRECTIONS.get(stage, "") + text, response_format="wav", timeout=6
+                model=self.model, voice=self.voice, input=text, response_format="wav", timeout=6
             )
         except Exception as exc:
             self.rest_until = time.monotonic() + 60

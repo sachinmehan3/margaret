@@ -71,7 +71,9 @@ def load_settings() -> Settings:
     voice_name = _env("MARGARET_VOICE", "diana")
     for url, key in ((_env("BACKUP_BASE_URL", groq), _env("BACKUP_API_KEY")), (base_url, api_key)):
         if key and url == groq:
-            speech.append(ModelConfig(base_url=url, api_key=key, model=_env("WHISPER_MODEL", "whisper-large-v3-turbo")))
+            # Each has its own daily allowance on the free plan, so the second takes over when the first runs out.
+            for whisper in (_env("WHISPER_MODEL", "whisper-large-v3-turbo"), "whisper-large-v3"):
+                speech.append(ModelConfig(base_url=url, api_key=key, model=whisper))
             if voice_name != "browser":
                 voice = voice or ModelConfig(base_url=url, api_key=key, model=_env("VOICE_MODEL", "canopylabs/orpheus-v1-english"))
         elif key and "bedrock" in url:

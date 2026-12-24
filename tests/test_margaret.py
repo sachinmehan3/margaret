@@ -643,9 +643,9 @@ def test_nothing_is_spoken_when_the_student_is_distressed():
 def test_long_replies_are_split_where_the_voice_service_needs_it():
     text = "I taught primary school for thirty years, you know. " * 8
     pieces = split(text)
-    assert " ".join(pieces) == text.strip() and all(len(p) <= 185 for p in pieces) and len(pieces) > 1
+    assert " ".join(pieces) == text.strip() and all(len(p) <= 200 for p in pieces) and len(pieces) > 1
     assert split("Come in, dear.") == ["Come in, dear."]
-    assert all(len(p) <= 185 for p in split("word " * 100))
+    assert all(len(p) <= 200 for p in split("word " * 100))
 
 
 @pytest.mark.parametrize("path", ["/", "/static/app.js", "/api/config"])

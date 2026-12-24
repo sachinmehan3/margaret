@@ -24,7 +24,7 @@ from .llm import LLM, Usage, make_client
 from .mouth import Mouth, split
 from .persona import OPENING_LINE, pick_reason
 from .session import Session, explain
-from .trust import Speech, stage
+from .trust import Speech
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -153,7 +153,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
                 lines.clear()
             await tell(event)
             for clip in event.get("clips", ()):
-                task = asyncio.create_task(speak(clip["id"], clip["text"], stage(session.trust)))
+                task = asyncio.create_task(speak(clip["id"], clip["text"]))
                 speaking.add(task)
                 task.add_done_callback(speaking.discard)
 
@@ -162,11 +162,11 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
             for task in speaking:
                 task.cancel()
 
-        async def speak(clip: str, text: str, mood: str) -> None:
+        async def speak(clip: str, text: str) -> None:
             nonlocal ai_voice
             started = time.perf_counter()
             try:
-                audio = await mouth.say(text, mood)
+                audio = await mouth.say(text)
             except Exception as exc:
                 log.warning("her voice failed: %s %s", type(exc).__name__, getattr(exc, "status_code", ""))
                 ai_voice = False
