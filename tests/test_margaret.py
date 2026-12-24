@@ -10,7 +10,7 @@ from openai import AsyncOpenAI, AuthenticationError, BadRequestError
 
 from app import trust
 from app.coach import give_feedback
-from app.config import ModelConfig, Settings
+from app.config import ModelConfig, Settings, load_settings
 from app.llm import LLM, parse_json
 from app.persona import LAPSES, REASONS, pick_reason, plan_lapses, system_prompt
 from app.server import create_app, visitor_config
@@ -362,6 +362,13 @@ def test_visitors_cannot_point_a_public_server_at_any_address():
         visitor_config(msg, SETTINGS)
     sneaky = visitor_config({"provider": "openai", "base_url": "http://evil.test", "api_key": "x", "model": "m"}, SETTINGS)
     assert sneaky.base_url == "https://api.openai.com/v1"
+
+
+def test_spaces_around_a_pasted_key_are_ignored(monkeypatch):
+    for name, value in {"LLM_API_KEY": " main ", "BACKUP_API_KEY": "spare\n", "BACKUP_MODEL": "m", "BACKUP_BASE_URL": "https://api.groq.com/openai/v1 "}.items():
+        monkeypatch.setenv(name, value)
+    settings = load_settings()
+    assert (settings.margaret.api_key, settings.margaret.backup.api_key, settings.speech.api_key) == ("main", "spare", "spare")
 
 
 def test_keys_never_appear_when_a_config_is_printed():

@@ -44,7 +44,7 @@ class Settings:
 
 
 def _env(name: str, default: str = "") -> str:
-    return os.getenv(name) or default
+    return (os.getenv(name) or "").strip() or default  # a pasted key often brings a space with it
 
 
 def _price(name: str) -> float | None:

@@ -122,9 +122,10 @@ class LLM:
                 if rejected is None:
                     raise
                 self._dropped.add(rejected)
-            except (APIStatusError, APIConnectionError):
+            except (APIStatusError, APIConnectionError) as exc:
                 # Key expired, account closed, limit reached or server down.
                 # Two calls can fail together, so only the first one switches.
+                log.warning("%s failed: %s %s", cfg.model, type(exc).__name__, getattr(exc, "status_code", ""))
                 if cfg is self.cfg and not self._use_backup():
                     raise
 

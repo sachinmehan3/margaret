@@ -130,7 +130,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, speech_client=Non
                 log.info("speech to text took %.1fs for %d KB", time.perf_counter() - started, len(str(msg.get("data"))) // 1365)
                 await send({"type": "heard", "text": text})
             except Exception as exc:
-                log.warning("speech to text failed: %s", type(exc).__name__)
+                log.warning("speech to text failed: %s %s", type(exc).__name__, getattr(exc, "status_code", ""))
                 await send({"type": "not_heard"})
 
         async def start(msg: dict) -> Session | None:
