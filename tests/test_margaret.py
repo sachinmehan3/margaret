@@ -12,6 +12,7 @@ from app import trust
 from app.coach import give_feedback
 from app.config import ModelConfig, Settings, load_settings
 from app.ear import transcribe
+from app.mouth import split
 from app.llm import LLM, parse_json
 from app.persona import LAPSES, REASONS, pick_reason, plan_lapses, system_prompt
 from app.server import create_app, visitor_config
@@ -561,3 +562,87 @@ def test_a_stalled_speech_service_does_not_leave_the_student_waiting(monkeypatch
 ])
 def test_words_made_up_from_silence_are_dropped(said, faint, expected):
     assert asyncio.run(transcribe([(FakeEar(said), "whisper")], "audio/wav", "AAAA", faint)) == expected
+
+
+class FakeVoice:
+    """Stands in for the speech service, and reports how many lines are left today."""
+
+    def __init__(self, left=100, broken=False):
+        self.audio = self.speech = self.with_raw_response = self
+        self.left, self.broken, self.asked = left, broken, []
+
+    def with_options(self, **_):
+        return self
+
+    async def create(self, input, **_):
+        self.asked.append(input)
+        if self.broken:
+            raise TimeoutError
+        headers = {"x-ratelimit-remaining-requests": str(self.left), "x-ratelimit-limit-requests": "100"}
+        return type("Answer", (), {"content": b"sound", "headers": headers})()
+
+
+def visit_with_voice(fake):
+    model = ModelConfig("http://localhost", "m", "k")
+    app = create_app(Settings(model, model, model, voice=model), make_llm=lambda *_: FakeLLM(), make_speech=lambda _: fake)
+    return TestClient(app).websocket_connect("/ws")
+
+
+def until(ws, *kinds):
+    seen = []
+    while not seen or seen[-1]["type"] not in kinds:
+        seen.append(ws.receive_json())
+    return seen
+
+
+def test_a_whole_reply_is_one_clip_in_her_ai_voice():
+    fake = FakeVoice()
+    with visit_with_voice(fake) as ws:
+        ws.send_json({"type": "start"})
+        until(ws, "clip")
+        ws.send_json({"type": "said", "text": "How are you feeling?"})
+        events = until(ws, "clip")
+        said = " ".join(e["text"] for e in events if e["type"] == "say")
+        assert all(e["ai"] for e in events if e["type"] == "say")
+        assert [c["text"] for c in events[-2]["clips"]] == [said]
+        assert events[-1] == {"type": "clip", "id": "1.0", "data": "c291bmQ="}
+    assert len(fake.asked) == 2  # her first words and one reply
+
+
+def test_the_browser_speaks_when_her_ai_voice_fails():
+    with visit_with_voice(FakeVoice(broken=True)) as ws:
+        ws.send_json({"type": "start"})
+        assert until(ws, "clip")[-1] == {"type": "clip", "id": "0.0"}
+        ws.send_json({"type": "said", "text": "How are you feeling?"})
+        events = until(ws, "turn_end")
+        assert "clips" not in events[-1] and not any(e.get("ai") for e in events)
+
+
+def test_a_visit_only_starts_with_the_ai_voice_if_there_is_enough_left():
+    fake = FakeVoice(left=5)
+    with visit_with_voice(fake) as ws:
+        ws.send_json({"type": "start"})  # nobody knows how much is left until the first line
+        until(ws, "clip")
+        ws.send_json({"type": "start"})
+        assert "clips" not in until(ws, "turn_end")[-1]
+    with visit_with_voice(FakeVoice()) as ws:
+        ws.send_json({"type": "start", "voice": "browser"})
+        assert "clips" not in until(ws, "turn_end")[-1]
+
+
+def test_nothing_is_spoken_when_the_student_is_distressed():
+    fake = FakeVoice()
+    with visit_with_voice(fake) as ws:
+        ws.send_json({"type": "start"})
+        until(ws, "clip")
+        ws.send_json({"type": "said", "text": "I can't stop crying."})
+        assert not any(e["type"] == "say" for e in until(ws, "pause"))
+    assert len(fake.asked) == 1
+
+
+def test_long_replies_are_split_where_the_voice_service_needs_it():
+    text = "I taught primary school for thirty years, you know. " * 8
+    pieces = split(text)
+    assert " ".join(pieces) == text.strip() and all(len(p) <= 185 for p in pieces) and len(pieces) > 1
+    assert split("Come in, dear.") == ["Come in, dear."]
+    assert all(len(p) <= 185 for p in split("word " * 100))

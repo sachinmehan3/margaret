@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import datetime
 import logging
 import random
@@ -14,15 +15,16 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, PROVIDERS, ModelConfig, Settings, load_settings
 from .ear import NeedsWav, transcribe
 from .llm import LLM, Usage, make_client
-from .persona import pick_reason
+from .mouth import Mouth, split
+from .persona import OPENING_LINE, pick_reason
 from .session import Session, explain
-from .trust import Speech
+from .trust import Speech, stage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -81,6 +83,7 @@ def number(value) -> float | None:
 def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_client) -> FastAPI:
     cfg = settings or load_settings()
     ears = [(make_speech(service), service.model) for service in cfg.speech]
+    mouth = Mouth(make_speech(cfg.voice), cfg.voice.model, cfg.voice_name) if cfg.voice else None
     demo_ready = bool(cfg.margaret.api_key and cfg.margaret.model)
     limit = DemoLimit(cfg.max_demo_visits_per_day)
     app = FastAPI(title="Margaret")
@@ -92,7 +95,16 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
             providers.append({"id": "custom", "label": "Another server"})
         host = urlparse(cfg.margaret.base_url).hostname or ""
         backup = urlparse(cfg.margaret.backup.base_url).hostname if cfg.margaret.backup else ""
-        return {"demo": demo_ready, "demo_host": host, "backup_host": backup, "providers": providers, "speech": bool(ears)}
+        return {"demo": demo_ready, "demo_host": host, "backup_host": backup, "providers": providers, "speech": bool(ears), "ai_voice": mouth.voice.title() if mouth else None}
+
+    @app.get("/api/voice-sample")
+    async def voice_sample() -> Response:
+        """For the "Try it" button. Always the same line, so it is only ever made once."""
+        try:
+            return Response(await mouth.say(OPENING_LINE), media_type="audio/wav")
+        except Exception as exc:
+            log.warning("voice sample failed: %s", type(exc).__name__)
+            return Response(status_code=503)
 
     @app.get("/")
     def index() -> FileResponse:
@@ -115,9 +127,48 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
         hearing: asyncio.Task | None = None
         reasons_met: list[str] = []  # so a second visit is a new conversation
 
+        ai_voice = False  # decided once per visit, so she doesn't change voice halfway without a reason
+        lines: list[str] = []
+        speaking: set[asyncio.Task] = set()
+
         async def send(event: dict) -> None:
-            if event["type"] == "feedback" and "stats" in event:
+            kind = event["type"]
+            if kind == "feedback" and "stats" in event:
                 event["stats"].update(cost(usage, own_key))
+            elif kind == "turn_start":
+                hush()
+            elif ai_voice and kind == "say":
+                lines.append(event["text"])
+                event["ai"] = True
+            elif kind == "turn_end" and lines:
+                # The whole reply is one clip, and only words that passed the safety check get here.
+                event["clips"] = [{"id": f"{event['turn']}.{i}", "text": part} for i, part in enumerate(split(" ".join(lines)))]
+                lines.clear()
+            await tell(event)
+            for clip in event.get("clips", ()):
+                task = asyncio.create_task(speak(clip["id"], clip["text"], stage(session.trust)))
+                speaking.add(task)
+                task.add_done_callback(speaking.discard)
+
+        def hush() -> None:
+            lines.clear()
+            for task in speaking:
+                task.cancel()
+
+        async def speak(clip: str, text: str, mood: str) -> None:
+            nonlocal ai_voice
+            started = time.perf_counter()
+            try:
+                audio = await mouth.say(text, mood)
+            except Exception as exc:
+                log.warning("her voice failed: %s %s", type(exc).__name__, getattr(exc, "status_code", ""))
+                ai_voice = False
+                await tell({"type": "clip", "id": clip})  # no sound, so the page uses the browser's voice
+                return
+            log.info("her voice took %.1fs for %d characters", time.perf_counter() - started, len(text))
+            await tell({"type": "clip", "id": clip, "data": base64.b64encode(audio).decode()})
+
+        async def tell(event: dict) -> None:
             try:
                 await ws.send_json(event)
             except (RuntimeError, WebSocketDisconnect):
@@ -169,6 +220,8 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
                 elif kind == "start":
                     if session:
                         await session.close()
+                    hush()
+                    ai_voice = bool(mouth and msg.get("voice") != "browser" and mouth.ready())
                     usage.__init__()
                     recordings = 0
                     try:
@@ -206,6 +259,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
         finally:
             if hearing:
                 hearing.cancel()
+            hush()
             if session:
                 await session.close()
 

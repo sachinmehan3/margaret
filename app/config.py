@@ -41,6 +41,8 @@ class Settings:
     max_demo_visits_per_day: int = 100
     allow_custom_base_url: bool = False
     speech: tuple[ModelConfig, ...] = ()  # turn recordings into text for Safari and Firefox, tried in order
+    voice: ModelConfig | None = None  # speaks for Margaret. Without it, the browser does
+    voice_name: str = "diana"
 
 
 def _env(name: str, default: str = "") -> str:
@@ -65,10 +67,13 @@ def load_settings() -> Settings:
         backup = ModelConfig(base_url=_env("BACKUP_BASE_URL", PROVIDERS["groq"]["base_url"]), api_key=_env("BACKUP_API_KEY"), model=_env("BACKUP_MODEL"))
 
     # Recordings from Safari and Firefox become text with whichever keys are already here.
-    speech, groq = [], PROVIDERS["groq"]["base_url"]
+    speech, groq, voice = [], PROVIDERS["groq"]["base_url"], None
+    voice_name = _env("MARGARET_VOICE", "diana")
     for url, key in ((_env("BACKUP_BASE_URL", groq), _env("BACKUP_API_KEY")), (base_url, api_key)):
         if key and url == groq:
             speech.append(ModelConfig(base_url=url, api_key=key, model=_env("WHISPER_MODEL", "whisper-large-v3-turbo")))
+            if voice_name != "browser":
+                voice = voice or ModelConfig(base_url=url, api_key=key, model=_env("VOICE_MODEL", "canopylabs/orpheus-v1-english"))
         elif key and "bedrock" in url:
             speech.append(ModelConfig(base_url=url, api_key=key, model=_env("VOXTRAL_MODEL", "mistral.voxtral-small-24b-2507")))
 
@@ -84,5 +89,7 @@ def load_settings() -> Settings:
         max_turns=int(_env("MAX_TURNS", "30")),
         max_demo_visits_per_day=int(_env("MAX_DEMO_VISITS_PER_DAY", "100")),
         speech=tuple(speech),
+        voice=voice,
+        voice_name=voice_name,
         allow_custom_base_url=_env("ALLOW_CUSTOM_BASE_URL").lower() in ("1", "true", "yes"),
     )

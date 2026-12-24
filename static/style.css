@@ -148,3 +148,4 @@ blockquote { margin: 0.2rem 0; font-size: 1.2rem; font-weight: 500; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; }
 }
+#voice-message:empty { display: none; }

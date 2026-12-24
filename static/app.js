@@ -24,62 +24,124 @@ const state = {
 const voice = {
   queue: [],
   current: null,
+  ai: null, // the name of Margaret's AI voice, if the server has one
+  useAi: true, // the visitor can pick a browser voice instead
+  clips: new Map(), // sounds the server is still making, by id
+  playing: null, // the AI clip being heard now
+  sound: null,
   heard: "", // what the student has actually heard of this reply
   margaret: null,
 
   load() {
     const english = synth?.getVoices().filter((v) => v.lang.startsWith("en")) ?? [];
-    if (!english.length) return;
+    const best = this.ai ? [new Option(`${this.ai} (AI voice, sounds best)`, "ai")] : [];
+    if (!english.length) { $("voice").replaceChildren(...best); return; }
     // Best first: natural Australian and British voices, then whatever is there.
     const wanted = [/Natasha/, /Sonia/, /Libby/, /Google UK English Female/, /Catherine/, /Hazel/, /Karen/, /Martha/, /Serena/];
     const pick = wanted.map((re) => english.find((v) => re.test(v.name))).find(Boolean);
     const chosen = $("voice").value;
-    $("voice").replaceChildren(...english.map((v) => new Option(`${v.name.replace(/^Microsoft /, "")} (${v.lang})`, v.name)));
+    $("voice").replaceChildren(...best, ...english.map((v) => new Option(`${v.name.replace(/^Microsoft /, "")} (${v.lang})`, v.name)));
     this.margaret = english.find((v) => v.name === chosen) || pick || english[0];
-    $("voice").value = this.margaret.name;
+    $("voice").value = this.ai && this.useAi ? "ai" : this.margaret.name;
     // The app must never sound like Margaret when it steps in.
     this.guide = english.find((v) => /Google US English|Jenny|Aria|Guy|Mark|David|Samantha/.test(v.name) && v !== this.margaret)
       || english.find((v) => v !== this.margaret);
   },
 
-  say(text, who, turn, done) {
-    if (!synth) { this.heard += ` ${text}`; done?.(); return; }
-    this.queue.push({ text, who, turn, done });
+  // Browsers only allow sound after a click, so call this from one.
+  unlock() {
+    try { this.sound ??= new AudioContext(); this.sound.resume(); } catch { /* the browser's voice still works */ }
+  },
+
+  say(text, who, turn, clip = null) {
+    if (!synth && !clip) { this.heard += ` ${text}`; return; }
+    this.queue.push({ text, who, turn, clip, before: "", began: false });
     if (!this.current) this.next();
   },
 
-  next() {
+  // The server is making this line. If it takes too long, the browser reads it instead.
+  expect(id) {
+    let settle;
+    const clip = new Promise((resolve) => { settle = resolve; });
+    this.clips.set(id, settle);
+    setTimeout(settle, 7000, null);
+    return clip;
+  },
+
+  async arrived(id, data) {
+    const settle = this.clips.get(id);
+    this.clips.delete(id);
+    if (!settle) return;
+    try {
+      if (!data || this.sound?.state !== "running") throw new Error("no sound");
+      settle(await this.sound.decodeAudioData(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer));
+    } catch { settle(null); }
+  },
+
+  async next() {
     const item = this.queue.shift();
     this.current = item ?? null;
-    document.body.classList.toggle("speaking", item?.who === "margaret");
-    if (!item) return;
+    if (!item) { document.body.classList.remove("speaking"); return; }
+    item.before = this.heard;
+    const clip = item.clip && await item.clip;
+    if (this.current !== item) return; // stopped while waiting
+    if (clip) this.play(item, clip);
+    else this.readAloud(item);
+  },
+
+  begin(item) {
+    item.began = true;
+    document.body.classList.toggle("speaking", item.who === "margaret");
+    if (item.who === "margaret" && state.releasedAt) {
+      state.waits.push(performance.now() - state.releasedAt);
+      state.releasedAt = null;
+    }
+  },
+
+  finish(item) {
+    if (this.current !== item) return; // cancelled
+    this.playing = null;
+    this.heard = `${item.before} ${item.text}`;
+    this.next();
+  },
+
+  play(item, clip) {
+    const source = this.sound.createBufferSource();
+    source.buffer = clip;
+    source.connect(this.sound.destination);
+    source.onended = () => this.finish(item);
+    this.playing = { source, from: this.sound.currentTime, seconds: clip.duration };
+    source.start();
+    this.begin(item);
+  },
+
+  readAloud(item) {
+    if (!synth) { this.begin(item); this.finish(item); return; }
     const speech = new SpeechSynthesisUtterance(item.text);
     const chosen = item.who === "margaret" ? this.margaret : this.guide;
     if (chosen) { speech.voice = chosen; speech.lang = chosen.lang; }
     speech.rate = item.who === "margaret" ? { closed: 1.08, wary: 1, open: 0.95 }[state.mood.stage] ?? 1 : 1;
     speech.pitch = item.who === "margaret" ? 0.92 : 1;
-    const before = this.heard;
-    speech.onstart = () => {
-      if (item.who === "margaret" && state.releasedAt) {
-        state.waits.push(performance.now() - state.releasedAt);
-        state.releasedAt = null;
-      }
-    };
-    speech.onboundary = (e) => { if (this.current === item) this.heard = `${before} ${item.text.slice(0, e.charIndex)}`; };
-    speech.onend = speech.onerror = () => {
-      if (this.current !== item) return; // cancelled
-      this.heard = `${before} ${item.text}`;
-      item.done?.();
-      this.next();
-    };
+    speech.onstart = () => { if (this.current === item) this.begin(item); };
+    speech.onboundary = (e) => { if (this.current === item) this.heard = `${item.before} ${item.text.slice(0, e.charIndex)}`; };
+    speech.onend = speech.onerror = () => this.finish(item);
     synth.speak(speech);
   },
 
-  // Stops at once. Returns true if Margaret was cut off.
+  // Stops at once. Returns true if Margaret was cut off, which she can't be before she has started.
   stop() {
-    const wasTalking = this.current?.who === "margaret";
+    const item = this.current, wasTalking = item?.who === "margaret" && item.began;
     this.queue = [];
     this.current = null;
+    this.clips.clear();
+    if (this.playing) {
+      // Work out which words they heard from how far the clip got.
+      const { source, from, seconds } = this.playing;
+      const part = item.text.slice(0, Math.round(item.text.length * Math.min(1, (this.sound.currentTime - from) / seconds)));
+      this.heard = `${item.before} ${part.length < item.text.length ? part.slice(0, Math.max(0, part.lastIndexOf(" "))) : part}`;
+      this.playing = null;
+      source.stop();
+    }
     synth?.cancel();
     document.body.classList.remove("speaking");
     return wasTalking;
@@ -359,9 +421,12 @@ const handlers = {
     const line = $("line");
     line.textContent = `${line.textContent} ${e.text}`.trim();
     fitWords();
-    voice.say(e.text, e.voice, e.turn);
+    if (!e.ai) voice.say(e.text, e.voice, e.turn); // an AI clip follows when the reply is complete
   },
-  turn_end() {},
+  turn_end(e) {
+    for (const clip of e.clips ?? []) voice.say(clip.text, "margaret", e.turn, voice.expect(clip.id));
+  },
+  clip(e) { voice.arrived(e.id, e.data); },
   heard(e) {
     if (document.body.dataset.screen !== "visit" || !ear.last) return;
     const { seconds, interrupted } = ear.last;
@@ -424,6 +489,7 @@ async function knock() {
   $("intro-message").textContent = "";
   $("knock").disabled = true;
   document.body.classList.add("knocking");
+  voice.unlock();
   if (synth && !browserHears) { // Safari only allows speech later if some was started by a click
     const quiet = new SpeechSynthesisUtterance(" ");
     quiet.volume = 0;
@@ -439,7 +505,7 @@ async function knock() {
     $("finish").disabled = $("talk").disabled = false;
     showScreen("visit");
     status("You knock and wait.");
-    send({ type: "start", ...state.provider });
+    send({ type: "start", ...state.provider, voice: voice.useAi ? "ai" : "browser" });
     if (!howToListen()) { setTyping(true); status("Voice input isn't available in this browser, so you can type here instead."); }
   } catch {
     $("intro-message").textContent = "The app's server isn't answering. Check your internet and knock again.";
@@ -568,6 +634,9 @@ function showReport(e) {
 async function loadConfig() {
   const config = await (await fetch("/api/config")).json();
   ear.serverHears = config.speech;
+  voice.ai = config.ai_voice;
+  voice.load();
+  $("voice-how").textContent = config.ai_voice ? " Her words then go to Groq to be spoken." : "";
   $("mic-choice").hidden = howToListen() !== "record";
   $("how-heard").textContent = howToListen() === "record"
     ? "While you hold the button, the page records you. The recording goes to Groq or Amazon Bedrock to be turned into text, and this app doesn't keep it."
@@ -605,8 +674,23 @@ $("settings").onclose = () => {
   }
 };
 $("mic").onchange = () => { closeMic(); ear.deadMics.clear(); ear.silentHolds = 0; ear.micId = $("mic").value; };
-$("voice").onchange = () => { voice.margaret = synth.getVoices().find((v) => v.name === $("voice").value); };
-$("try-voice").onclick = () => { voice.stop(); voice.say("Hello dear. Who's that at the door?", "margaret"); };
+$("voice").onchange = () => {
+  voice.useAi = $("voice").value === "ai";
+  if (!voice.useAi) voice.margaret = synth.getVoices().find((v) => v.name === $("voice").value);
+  $("voice-message").textContent = "";
+};
+$("try-voice").onclick = async () => {
+  voice.stop();
+  voice.unlock();
+  $("voice-message").textContent = "";
+  if ($("voice").value !== "ai") { voice.say("Hello? Who's that at the door?", "margaret"); return; }
+  try {
+    const answer = await fetch("/api/voice-sample");
+    if (!answer.ok) throw new Error();
+    const clip = voice.sound.decodeAudioData(await answer.arrayBuffer());
+    voice.say("Hello? Who's that at the door?", "margaret", 0, await clip);
+  } catch { $("voice-message").textContent = "That voice isn't available right now, so Margaret will use your browser's voice."; }
+};
 $("load-models").onclick = async () => {
   $("models-message").textContent = "Asking the provider for its models.";
   try { await connect(); send({ type: "list_models", ...readProvider() }); } catch { $("models-message").textContent = "The app's server isn't answering."; }
