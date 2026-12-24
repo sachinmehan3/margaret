@@ -1,5 +1,9 @@
 # A visit to Margaret
 
+**[Visit Margaret: margaret-0gdw.onrender.com](https://margaret-0gdw.onrender.com)**
+
+No sign-up or key needed. The first load can take a minute, because it runs on a free server. It sounds best in Microsoft Edge or Chrome, with a microphone.
+
 A voice role-play for aged care students. Margaret is a fictional 82-year-old with mild memory loss who doesn't want a shower. You knock on her door, talk to her out loud, and get short feedback on communication, consent and dignity.
 
 ![Margaret in her armchair with her bedroom door wide open, looking sad as she says something about the shower bothers her](docs/visit.png)
