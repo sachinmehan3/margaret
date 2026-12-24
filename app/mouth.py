@@ -4,8 +4,8 @@ The free plan allows about 100 lines a day, so each reply is one request, and a 
 only starts with this voice if there is enough left to finish it. When it can't be
 used, the page reads the same words with the browser's own voice.
 
-Orpheus can take directions such as [sad], but in a listening test the plain voice already
-fitted the words, and directions made her sound like she was acting. So none are used.
+Orpheus can take directions such as [sad], but when we compared them by ear, the plain
+voice already followed the feeling in the words. So none are used.
 """
 
 from __future__ import annotations
