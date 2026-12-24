@@ -11,6 +11,7 @@ from openai import AsyncOpenAI, AuthenticationError, BadRequestError
 from app import trust
 from app.coach import give_feedback
 from app.config import ModelConfig, Settings, load_settings
+from app.ear import transcribe
 from app.llm import LLM, parse_json
 from app.persona import LAPSES, REASONS, pick_reason, plan_lapses, system_prompt
 from app.server import create_app, visitor_config
@@ -368,7 +369,7 @@ def test_spaces_around_a_pasted_key_are_ignored(monkeypatch):
     for name, value in {"LLM_API_KEY": " main ", "BACKUP_API_KEY": "spare\n", "BACKUP_MODEL": "m", "BACKUP_BASE_URL": "https://api.groq.com/openai/v1 "}.items():
         monkeypatch.setenv(name, value)
     settings = load_settings()
-    assert (settings.margaret.api_key, settings.margaret.backup.api_key, settings.speech.api_key) == ("main", "spare", "spare")
+    assert (settings.margaret.api_key, settings.margaret.backup.api_key, settings.speech[0].api_key) == ("main", "spare", "spare")
 
 
 def test_keys_never_appear_when_a_config_is_printed():
@@ -479,29 +480,37 @@ def test_a_whole_visit_over_the_websocket():
 
 
 class FakeEar:
-    """Stands in for the speech service. Returns one real sentence and one made up from silence."""
+    """Stands in for both kinds of speech service."""
 
-    def __init__(self, broken=False):
-        self.audio = self.transcriptions = self
-        self.broken, self.files = broken, []
+    def __init__(self, says):
+        self.says, self.asked = says, 0
+        self.audio = self.transcriptions = self.chat = self.completions = self
 
-    async def create(self, file, **_):
-        if self.broken:
+    async def create(self, **_):
+        self.asked += 1
+        if self.says is None:
             raise TimeoutError
-        self.files.append(file)
-        part = lambda text, silent: type("Segment", (), {"text": text, "no_speech_prob": silent})()
-        return type("Answer", (), {"text": "", "segments": [part(" Hello Margaret.", 0.01), part(" Thank you.", 0.95)]})()
+        message = type("Message", (), {"content": self.says})()
+        return type("Answer", (), {"text": self.says, "choices": [type("Choice", (), {"message": message})()]})()
 
 
-@pytest.mark.parametrize("mime,broken,expected", [
-    ("audio/webm;codecs=opus", False, {"type": "heard", "text": "Hello Margaret."}),
-    ("audio/mp4", False, {"type": "heard", "text": "Hello Margaret."}),  # Safari
-    ("text/html", False, {"type": "not_heard"}),
-    ("audio/webm", True, {"type": "not_heard"}),
+HEARD, NOT_HEARD, NEED_WAV = {"type": "heard", "text": "Hello Margaret."}, {"type": "not_heard"}, {"type": "need_wav"}
+
+
+@pytest.mark.parametrize("mime,whisper,voxtral,expected,asked", [
+    ("audio/wav", "Hello Margaret.", "unused", HEARD, (1, 0)),
+    ("audio/wav", None, "Hello Margaret.", HEARD, (1, 1)),  # one covers for the other
+    ("audio/wav", None, None, NOT_HEARD, (1, 1)),
+    ("audio/wav", None, "a poem about tea " * 20, NOT_HEARD, (1, 1)),  # it answered instead of writing it down
+    ("audio/mp4", "Hello Margaret.", "unused", HEARD, (1, 0)),  # Safari
+    ("audio/mp4", None, "Hello Margaret.", NEED_WAV, (1, 0)),  # Voxtral only takes wav
+    ("text/html", "Hello Margaret.", "Hello Margaret.", NOT_HEARD, (0, 0)),
 ])
-def test_recordings_become_text_for_browsers_that_cannot_do_it(mime, broken, expected):
-    model, ear = ModelConfig("http://localhost", "m", "k"), FakeEar(broken)
-    app = create_app(Settings(model, model, model, speech=model), make_llm=lambda *_: FakeLLM(), speech_client=ear)
+def test_recordings_become_text_for_browsers_that_cannot_do_it(mime, whisper, voxtral, expected, asked):
+    model = ModelConfig("http://localhost", "m", "k")
+    ears = {"whisper": FakeEar(whisper), "voxtral": FakeEar(voxtral)}
+    speech = tuple(ModelConfig("http://localhost", name, "k") for name in ears)
+    app = create_app(Settings(model, model, model, speech=speech), make_llm=lambda *_: FakeLLM(), make_speech=lambda cfg: ears[cfg.model])
     with TestClient(app).websocket_connect("/ws") as ws:
         ws.send_json({"type": "audio", "mime": mime, "data": "AAAA"})  # ignored: no visit has started
         ws.send_json({"type": "start"})
@@ -509,4 +518,36 @@ def test_recordings_become_text_for_browsers_that_cannot_do_it(mime, broken, exp
             pass
         ws.send_json({"type": "audio", "mime": mime, "data": "AAAA"})
         assert ws.receive_json() == expected
-    assert len(ear.files) == (expected["type"] == "heard")
+    assert (ears["whisper"].asked, ears["voxtral"].asked) == asked
+
+
+def test_a_speech_service_that_refuses_us_is_not_asked_first_again():
+    class Refused(Exception):
+        status_code = 401
+
+    class Locked(FakeEar):
+        async def create(self, **_):
+            self.asked += 1
+            raise Refused
+
+    locked, working = Locked(None), FakeEar("Hello Margaret.")
+    services = [(locked, "whisper"), (working, "voxtral")]
+    for _ in range(3):
+        assert asyncio.run(transcribe(services, "audio/wav", "AAAA")) == "Hello Margaret."
+    assert (locked.asked, working.asked) == (1, 3)
+
+
+def test_a_stalled_speech_service_does_not_leave_the_student_waiting(monkeypatch):
+    class Stalled(FakeEar):
+        async def create(self, **_):
+            await asyncio.sleep(30)
+
+    monkeypatch.setattr("app.server.LONGEST_WAIT_TO_HEAR_S", 0.05)
+    model = ModelConfig("http://localhost", "whisper", "k")
+    app = create_app(Settings(model, model, model, speech=(model,)), make_llm=lambda *_: FakeLLM(), make_speech=lambda _: Stalled(""))
+    with TestClient(app).websocket_connect("/ws") as ws:
+        ws.send_json({"type": "start"})
+        while ws.receive_json()["type"] != "turn_end":
+            pass
+        ws.send_json({"type": "audio", "mime": "audio/webm", "data": "AAAA"})
+        assert ws.receive_json() == NOT_HEARD

@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, PROVIDERS, ModelConfig, Settings, load_settings
-from .ear import transcribe
+from .ear import NeedsWav, transcribe
 from .llm import LLM, Usage, make_client
 from .persona import pick_reason
 from .session import Session, explain
@@ -29,6 +29,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("margaret.server")
 
 MAX_RECORDINGS_PER_VISIT = 60
+LONGEST_WAIT_TO_HEAR_S = 15
 
 STATIC_DIR: Path = BASE_DIR / "static"
 
@@ -77,10 +78,9 @@ def number(value) -> float | None:
     return float(value) if isinstance(value, (int, float)) and 0 < value < 1000 else None
 
 
-def create_app(settings: Settings | None = None, make_llm=LLM, speech_client=None) -> FastAPI:
+def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_client) -> FastAPI:
     cfg = settings or load_settings()
-    if cfg.speech and speech_client is None:
-        speech_client = make_client(cfg.speech)
+    ears = [(make_speech(service), service.model) for service in cfg.speech]
     demo_ready = bool(cfg.margaret.api_key and cfg.margaret.model)
     limit = DemoLimit(cfg.max_demo_visits_per_day)
     app = FastAPI(title="Margaret")
@@ -92,7 +92,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, speech_client=Non
             providers.append({"id": "custom", "label": "Another server"})
         host = urlparse(cfg.margaret.base_url).hostname or ""
         backup = urlparse(cfg.margaret.backup.base_url).hostname if cfg.margaret.backup else ""
-        return {"demo": demo_ready, "demo_host": host, "backup_host": backup, "providers": providers, "speech": speech_client is not None}
+        return {"demo": demo_ready, "demo_host": host, "backup_host": backup, "providers": providers, "speech": bool(ears)}
 
     @app.get("/")
     def index() -> FileResponse:
@@ -126,9 +126,11 @@ def create_app(settings: Settings | None = None, make_llm=LLM, speech_client=Non
         async def hear(msg: dict) -> None:
             started = time.perf_counter()
             try:
-                text = await transcribe(speech_client, cfg.speech.model, str(msg.get("mime") or ""), str(msg.get("data") or ""))
+                text = await asyncio.wait_for(transcribe(ears, str(msg.get("mime") or ""), str(msg.get("data") or "")), LONGEST_WAIT_TO_HEAR_S)
                 log.info("speech to text took %.1fs for %d KB", time.perf_counter() - started, len(str(msg.get("data"))) // 1365)
                 await send({"type": "heard", "text": text})
+            except NeedsWav:
+                await send({"type": "need_wav"})
             except Exception as exc:
                 log.warning("speech to text failed: %s %s", type(exc).__name__, getattr(exc, "status_code", ""))
                 await send({"type": "not_heard"})
@@ -186,7 +188,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, speech_client=Non
                     if hearing:
                         hearing.cancel()
                     recordings += 1
-                    if speech_client and recordings <= MAX_RECORDINGS_PER_VISIT:
+                    if ears and recordings <= MAX_RECORDINGS_PER_VISIT:
                         hearing = asyncio.create_task(hear(msg))
                     else:
                         await send({"type": "not_heard"})

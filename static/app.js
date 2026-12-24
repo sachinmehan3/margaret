@@ -103,7 +103,7 @@ function knockSound() {
 
 // --------------------------------------------------------------- listening
 
-const ear = { active: null, pressedAt: 0, latched: false, browserFailed: false, serverHears: false, mic: null, last: null };
+const ear = { active: null, pressedAt: 0, latched: false, browserFailed: false, serverHears: false, mic: null, last: null, wantsWav: false };
 const MAX_RECORDING_MS = 60000;
 
 // Chrome and Edge turn speech into text themselves. Other browsers record it for the server to do.
@@ -181,31 +181,46 @@ async function record(interrupted) {
     if (navigator.maxTouchPoints > 1) closeMic(); // phones play her voice quietly while the microphone is open
     done("");
     if (seconds < 0.5 || document.body.dataset.screen !== "visit") { status("Nothing was heard. Hold the button while you speak."); return; }
-    ear.last = { seconds, interrupted };
     status("One moment");
     const recording = await new Blob(parts).arrayBuffer();
-    if (await isSilent(recording.slice(0))) { ear.last = null; state.releasedAt = null; status("Nothing was heard. Hold the button while you speak."); return; }
-    const bytes = new Uint8Array(recording);
-    let raw = "";
-    for (let i = 0; i < bytes.length; i += 32768) raw += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    send({ type: "audio", mime: recorder.mimeType || kind || "", data: btoa(raw) });
+    let wav = null, silent = false;
+    try { wav = await toWav(recording.slice(0)); silent = !wav; } catch { /* can't be checked here, so let the server try */ }
+    if (silent) { state.releasedAt = null; status("Nothing was heard. Hold the button while you speak."); return; }
+    ear.last = { seconds, interrupted, wav };
+    if (ear.wantsWav && wav) sendAudio("audio/wav", wav);
+    else sendAudio(recorder.mimeType || kind || "", recording);
   };
   recorder.start();
   showListening(true);
   if (ear.latched) $("talk-label").textContent = "Listening, tap to stop";
 }
 
-// Given silence, speech-to-text makes up words such as "Thank you", so silence is never sent.
-async function isSilent(recording) {
-  try {
-    const sound = (await new OfflineAudioContext(1, 1, 16000).decodeAudioData(recording)).getChannelData(0);
-    for (let i = 0; i + 800 <= sound.length; i += 800) { // 50 milliseconds at a time
-      let total = 0;
-      for (let j = i; j < i + 800; j++) total += sound[j] * sound[j];
-      if (Math.sqrt(total / 800) > 0.006) return false;
-    }
-    return true;
-  } catch { return false; } // if it can't be checked, let the server try
+// Turn any browser's recording into plain 16 kHz WAV, the only kind the backup service accepts.
+// Returns null for silence, because speech-to-text makes up words such as "Thank you" from it.
+async function toWav(recording) {
+  const sound = (await new OfflineAudioContext(1, 1, 16000).decodeAudioData(recording)).getChannelData(0);
+  let heard = false;
+  for (let i = 0; i + 800 <= sound.length && !heard; i += 800) { // 50 milliseconds at a time
+    let total = 0;
+    for (let j = i; j < i + 800; j++) total += sound[j] * sound[j];
+    heard = Math.sqrt(total / 800) > 0.006;
+  }
+  if (!heard) return null;
+  const view = new DataView(new ArrayBuffer(44 + sound.length * 2));
+  const word = (at, letters) => [...letters].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  word(0, "RIFF"); view.setUint32(4, 36 + sound.length * 2, true); word(8, "WAVEfmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  word(36, "data"); view.setUint32(40, sound.length * 2, true);
+  sound.forEach((v, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+  return view.buffer;
+}
+
+function sendAudio(mime, buffer) {
+  const bytes = new Uint8Array(buffer);
+  let raw = "";
+  for (let i = 0; i < bytes.length; i += 32768) raw += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  send({ type: "audio", mime, data: btoa(raw) });
 }
 
 function closeMic() {
@@ -293,6 +308,11 @@ const handlers = {
     ear.last = null;
     if (e.text) sendLine(e.text, wordsPerMinute(e.text, seconds), interrupted);
     else { state.releasedAt = null; status("Nothing was heard. Hold the button while you speak."); }
+  },
+  need_wav() { // the backup service can't read the browser's own format, so send the same words as WAV
+    ear.wantsWav = true;
+    if (ear.last?.wav) sendAudio("audio/wav", ear.last.wav);
+    else if (ear.last) handlers.not_heard();
   },
   not_heard() { ear.last = null; state.releasedAt = null; status("That couldn't be turned into text. Try again, or type instead."); },
   pause(e) {
@@ -489,7 +509,7 @@ async function loadConfig() {
   const config = await (await fetch("/api/config")).json();
   ear.serverHears = config.speech;
   $("how-heard").textContent = howToListen() === "record"
-    ? "While you hold the button, the page records you. The recording goes to Groq to be turned into text, and this app doesn't keep it."
+    ? "While you hold the button, the page records you. The recording goes to Groq or Amazon Bedrock to be turned into text, and this app doesn't keep it."
     : "Your browser turns your speech into text, and Chrome and Edge use their own online services to do it.";
   const options = config.providers.map((p) => new Option(`${p.label}, with my own key`, p.id));
   if (config.demo) options.unshift(new Option("Demo, no key needed", "demo"));
