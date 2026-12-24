@@ -94,6 +94,10 @@
   <dialog id="settings" aria-labelledby="settings-title">
     <form method="dialog" id="settings-form">
       <h2 id="settings-title">Settings</h2>
+      <div id="mic-choice" hidden>
+        <label for="mic">Microphone</label>
+        <select id="mic"><option value="">Your computer's default</option></select>
+      </div>
       <label for="voice">Margaret's voice</label>
       <div class="row"><select id="voice"></select><button class="quiet" id="try-voice" type="button">Try it</button></div>
       <label for="provider">AI provider</label>

@@ -7,7 +7,7 @@ const synth = window.speechSynthesis;
 // and Brave and others have the feature but aren't allowed to use the service behind it.
 const browserHears = Boolean(Recognition) && /Chrome|Edg\//.test(navigator.userAgent)
   && Boolean(navigator.userAgentData?.brands.some((b) => ["Google Chrome", "Microsoft Edge"].includes(b.brand)));
-const SILENT = 0.0005, FAINT = 0.006; // loudness of the loudest moment; ordinary speech is about 0.1
+const DEAD = 0.00005, SILENT = 0.0005, FAINT = 0.006; // loudness of the loudest moment; ordinary speech is about 0.1
 
 const state = {
   socket: null,
@@ -106,7 +106,7 @@ function knockSound() {
 
 // --------------------------------------------------------------- listening
 
-const ear = { active: null, pressedAt: 0, latched: false, browserFailed: false, serverHears: false, mic: null, last: null, wantsWav: false, emptyHolds: 0 };
+const ear = { active: null, pressedAt: 0, latched: false, browserFailed: false, serverHears: false, mic: null, last: null, wantsWav: false, emptyHolds: 0, mics: [], micId: "", micName: "", silentHolds: 0, deadMics: new Set() };
 const MAX_RECORDING_MS = 60000;
 
 // Chrome and Edge turn speech into text themselves. Other browsers record it for the server to do.
@@ -168,8 +168,7 @@ async function record(interrupted) {
   const done = (message) => { ear.active = null; ear.latched = false; showListening(false); if (message) status(message); };
   $("talk-label").textContent = "One moment";
   try {
-    // "default" is the computer's own choice. Without it, Brave can pick a different microphone. Safari and Firefox ignore it.
-    if (!ear.mic?.active) ear.mic = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: "default", echoCancellation: true, noiseSuppression: true } });
+    if (!ear.mic?.active) await openMic();
   } catch (error) {
     done(error.name === "NotFoundError" ? "No microphone found. Plug one in, or type instead."
       : "The microphone is blocked. Allow it for this page in your browser's settings, or type instead.");
@@ -191,8 +190,14 @@ async function record(interrupted) {
     status("One moment");
     const recording = await new Blob(parts).arrayBuffer();
     let wav = null, loudest = 1;
-    try { ({ wav, loudest } = await toWav(recording.slice(0))); } catch { /* can't be checked here, so let the server try */ }
-    if (loudest < SILENT) { nothingHeard(); return; }
+    try { ({ wav, loudest } = await toWav(recording.slice(0))); } catch { if (recording.byteLength < 1000) loudest = 0; } // empty, or can't be checked here, so let the server try
+    if (loudest < SILENT) {
+      ear.silentHolds += 1;
+      nothingHeard(loudest < DEAD || ear.silentHolds > 1);
+      return;
+    }
+    ear.silentHolds = 0;
+    ear.deadMics.clear();
     ear.last = { seconds, interrupted, wav, faint: loudest < FAINT };
     if (ear.wantsWav && wav) sendAudio("audio/wav", wav);
     else sendAudio(recorder.mimeType || kind || "", recording);
@@ -229,15 +234,56 @@ function sendAudio(mime, buffer) {
   send({ type: "audio", mime, data: btoa(raw), faint: Boolean(ear.last?.faint) });
 }
 
-function nothingHeard() {
+// Browsers can ignore a request for the computer's default microphone and open another one,
+// so check which one was opened and, if it is wrong, ask for the exact one.
+async function openMic() {
+  const open = (deviceId) => navigator.mediaDevices.getUserMedia({ audio: { deviceId, echoCancellation: true, noiseSuppression: true } });
+  const labelOf = (stream) => stream.getAudioTracks()[0]?.label ?? "";
+  let mic;
+  try { mic = await open(ear.micId ? { exact: ear.micId } : "default"); }
+  catch (error) {
+    if (!ear.micId || error.name === "NotAllowedError") throw error;
+    ear.micId = ""; // the chosen one was unplugged
+    mic = await open("default");
+  }
+  const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.label);
+  const real = all.filter((d) => !["default", "communications"].includes(d.deviceId));
+  const usual = all.find((d) => d.deviceId === "default")?.label ?? ""; // such as "Default - External Microphone"
+  const right = real.find((d) => usual.endsWith(d.label));
+  if (right && !ear.micId && !labelOf(mic).endsWith(right.label)) {
+    const exact = await open({ exact: right.deviceId }).catch(() => null);
+    if (exact) { mic.getTracks().forEach((track) => track.stop()); mic = exact; }
+  }
+  ear.mic = mic;
+  ear.micName = labelOf(mic);
+  ear.mics = right ? [right, ...real.filter((d) => d !== right)] : real;
+  $("mic").replaceChildren(new Option("Your computer's default", ""), ...ear.mics.map((d) => new Option(d.label, d.deviceId)));
+  $("mic").value = ear.micId;
+}
+
+function nothingHeard(noSignal = false) {
   state.releasedAt = null;
-  const name = ear.mic?.getAudioTracks()[0]?.label || ear.micName;
-  status(name ? `Nothing was heard from "${name}". If that's the wrong microphone, change it in your browser's settings.`
+  const used = ear.mics.find((d) => ear.micName.endsWith(d.label));
+  if (noSignal && used) {
+    ear.deadMics.add(used.deviceId);
+    const next = ear.mics.find((d) => !ear.deadMics.has(d.deviceId));
+    ear.silentHolds = 0;
+    closeMic();
+    if (next) {
+      ear.micId = $("mic").value = next.deviceId;
+      status(`No sound came from "${used.label}", so it may be muted. Now using "${next.label}". Hold the button and say it again.`);
+      return;
+    }
+    ear.deadMics.clear();
+    ear.micId = $("mic").value = "";
+    status("No sound came from any microphone. Check that yours is on and not muted, or type instead.");
+    return;
+  }
+  status(ear.micName ? `Nothing was heard from "${ear.micName}". If that's the wrong microphone, choose another in Settings.`
     : "Nothing was heard. Hold the button while you speak.");
 }
 
 function closeMic() {
-  ear.micName = ear.mic?.getAudioTracks()[0]?.label || ear.micName;
   ear.mic?.getTracks().forEach((track) => track.stop());
   ear.mic = null;
 }
@@ -522,6 +568,7 @@ function showReport(e) {
 async function loadConfig() {
   const config = await (await fetch("/api/config")).json();
   ear.serverHears = config.speech;
+  $("mic-choice").hidden = howToListen() !== "record";
   $("how-heard").textContent = howToListen() === "record"
     ? "While you hold the button, the page records you. The recording goes to Groq or Amazon Bedrock to be turned into text, and this app doesn't keep it."
     : "Your browser turns your speech into text, and Chrome and Edge use their own online services to do it.";
@@ -557,6 +604,7 @@ $("settings").onclose = () => {
     $("intro-message").textContent = "";
   }
 };
+$("mic").onchange = () => { closeMic(); ear.deadMics.clear(); ear.silentHolds = 0; ear.micId = $("mic").value; };
 $("voice").onchange = () => { voice.margaret = synth.getVoices().find((v) => v.name === $("voice").value); };
 $("try-voice").onclick = () => { voice.stop(); voice.say("Hello dear. Who's that at the door?", "margaret"); };
 $("load-models").onclick = async () => {
