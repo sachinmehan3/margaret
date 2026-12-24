@@ -6,6 +6,8 @@ A voice role-play for aged care students. Margaret is a fictional 82-year-old wi
 
 Margaret isn't real, and no real student or resident data was used to build or test this.
 
+The [one-page note](docs/Sachin_Mehan_Margaret_Note.pdf) covers the design choices, test results, limitations, cost per visit and next steps.
+
 ## What happens in a visit
 
 - **Her door shows how much she trusts you.** It opens when you are patient and nearly shuts when you push.
@@ -41,10 +43,10 @@ Her voice is Orpheus on Groq (`app/mouth.py`), sent as one clip per reply and on
 |---|---|
 | 38 hand-labelled lines, safety check | 0 of 14 distressed lines missed, 0 of 24 false alarms |
 | 313 lines written by other AI models and not used for tuning | Danger noticed in 24 of 24. Clear distress in 22 of 24. 6 false alarms in 217 ordinary, rude or silly lines |
-| The same set, students **hiding** their distress | Mostly missed |
+| The same set, students **hiding** their distress | 2 of 24 noticed |
 | 51 labelled lines, feedback labels | 49 fully right. These lines were used for tuning, so expect less on new ones |
 | 12 AI students with very different manners, 96 replies | 3 small faults found by an AI judge, such as repeating a phrase |
-| AI students who didn't know her reason | 6 of 8 kind ones learned it, and 0 of 4 who pushed |
+| AI students who didn't know her reason | 12 of 16 kind ones learned it, and 0 of 8 who pushed (two runs on the final version) |
 
 Gemini also played five students using only the web page. Its full, unedited report is in [`gemini_visits`](gemini_visits), with what was fixed because of it.
 

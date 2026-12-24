@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Margaret: a voice role-play for practising respectful care</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 210mm; height: 297mm; padding: 12mm 15mm 8mm; font: 9.25pt/1.33 Cambria, Georgia, serif; color: #111; background: #fff; }
+  a { color: #17506b; text-decoration: none; }
+  header { text-align: center; }
+  h1 { font-size: 16.5pt; line-height: 1.15; font-weight: 700; }
+  .by { margin-top: 1.6mm; font-size: 10pt; }
+  .links { margin-top: .6mm; font-size: 8.8pt; }
+  .links span { margin: 0 2.5mm; }
+  .abstract { margin: 2.4mm 5mm 0; }
+  figure { margin: 2.8mm 0 2.6mm; }
+  svg { display: block; width: 100%; }
+  figcaption, caption { font-size: 8.7pt; line-height: 1.28; text-align: left; }
+  .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 0 7mm; }
+  h2 { font-size: 11.2pt; line-height: 1.2; margin: 2.7mm 0 1mm; }
+  .columns > div > h2:first-child { margin-top: 0; }
+  p { margin-bottom: 1.1mm; text-wrap: pretty; }
+  ol { padding-left: 4.6mm; }
+  li { margin-bottom: .6mm; text-wrap: pretty; }
+  table { width: 100%; border-collapse: collapse; margin: 1.2mm 0 1.8mm; font-size: 8.9pt; line-height: 1.25; border-bottom: 1pt solid #111; }
+  caption { padding-bottom: 1mm; }
+  thead th { border-top: 1pt solid #111; border-bottom: .5pt solid #111; font-weight: 700; text-align: left; padding: .7mm 0; }
+  td { padding: .5mm 0; vertical-align: top; }
+  td + td, th + th { text-align: right; white-space: nowrap; padding-left: 3mm; }
+  tr.total td { border-top: .5pt solid #111; font-weight: 700; }
+  footer { margin-top: 2.4mm; padding-top: 1.4mm; border-top: .5pt solid #888; font-size: 8.2pt; line-height: 1.3; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Margaret: a voice role-play for practising respectful care</h1>
+  <p class="by">Sachin Mehan, December 2026</p>
+  <p class="links"><span>Demo: <a href="https://margaret-0gdw.onrender.com">margaret-0gdw.onrender.com</a> (the first load can take a minute)</span> <span>Code: <a href="https://github.com/sachinmehan3/margaret">github.com/sachinmehan3/margaret</a></span></p>
+</header>
+
+<p class="abstract"><b>Summary.</b> Aged care students use this web prototype to practise, out loud, offering a shower to Margaret, a fictional <span style="white-space:nowrap">82-year-old</span> resident with mild memory loss who does not want one. She responds to how she is treated. If the student becomes distressed, the role-play stops. Each visit ends with short feedback on communication, consent and dignity.</p>
+
+<figure>
+<svg viewBox="0 0 720 128" role="img" aria-label="How one spoken line is handled" font-family="Cambria, Georgia, serif" font-size="11.5" fill="#111">
+  <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0L8 4L0 8z" fill="#333"/></marker></defs>
+  <g fill="#fff" stroke="#333" stroke-width=".9">
+    <rect x="1" y="46" width="104" height="36" rx="2"/>
+    <rect x="152" y="4" width="152" height="32" rx="2"/>
+    <rect x="152" y="48" width="152" height="32" rx="2"/>
+    <rect x="152" y="92" width="152" height="32" rx="2"/>
+    <rect x="368" y="48" width="150" height="32" rx="2" fill="#e4eef2"/>
+    <rect x="582" y="46" width="137" height="36" rx="2"/>
+    <rect x="368" y="4" width="351" height="32" rx="2" fill="#f7e9e4"/>
+  </g>
+  <g stroke="#333" stroke-width=".9" fill="none" marker-end="url(#a)">
+    <path d="M105 64H128V20H151"/><path d="M105 64H151"/><path d="M105 64H128V108H151"/>
+    <path d="M304 20H367"/><path d="M304 64H367"/><path d="M518 64H581"/><path d="M304 108H650V83"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="53" y="61">Student speaks,</text><text x="53" y="75">speech to text</text>
+    <text x="228" y="24">Safety check (AI)</text>
+    <text x="228" y="68">Tone check (AI)</text>
+    <text x="228" y="112">Draft of her reply (AI)</text>
+    <text x="443" y="68">Trust score (code)</text>
+    <text x="650" y="61">Margaret speaks,</text><text x="650" y="75">if the line is safe</text>
+    <text x="543" y="24">Role-play stops, student is sent to their trainer</text>
+    <g font-size="10" font-style="italic"><text x="336" y="15">distressed</text><text x="549" y="59">mood</text><text x="478" y="103">used if her mood has not changed, otherwise rewritten</text></g>
+  </g>
+</svg>
+<figcaption><b>Figure 1.</b> How one spoken line is handled. The three AI steps run at the same time.</figcaption>
+</figure>
+
+<div class="columns">
+<div>
+  <h2>1. Design choices</h2>
+  <p><b>The AI plays the part, but code makes the decisions.</b> The AI labels how the student spoke, such as patient or rushed. Fixed rules turn those labels into a trust score, which sets Margaret’s mood. This makes her behaviour easy to test and explain.</p>
+  <p><b>Safety comes first.</b> Margaret never answers a line until it has been checked for distress. If the student is upset, a different voice ends the role-play and directs them to their trainer. If a line cannot be checked, the app pauses.</p>
+  <p><b>Her reason has to be earned.</b> Each visit uses one of four private reasons for refusing. The AI is not told which one until the student has her trust, so it cannot slip out early.</p>
+  <p><b>A shower is not the goal.</b> Respecting her “no” counts as a good visit.</p>
+  <p><b>Waits are short, and services have backups.</b> Her words are usually ready in about a second, and her voice follows one to two seconds later. If a service fails, another takes over.</p>
+
+  <h2>2. Testing</h2>
+  <table>
+    <caption><b>Table 1.</b> Results on 313 unseen lines and 24 full visits, all written or played by AI models.</caption>
+    <thead><tr><th>Test</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Hints of danger noticed</td><td>24 of 24</td></tr>
+      <tr><td>Clear distress noticed</td><td>22 of 24</td></tr>
+      <tr><td>Possible struggle noticed</td><td>17 of 24</td></tr>
+      <tr><td>Hidden distress noticed</td><td>2 of 24</td></tr>
+      <tr><td>False alarms on ordinary lines</td><td>6 of 217</td></tr>
+      <tr><td>Kind students who learned her reason</td><td>12 of 16</td></tr>
+      <tr><td>Pushy students who learned her reason</td><td>0 of 8</td></tr>
+    </tbody>
+  </table>
+  <p>None of these lines were used to build the app. AI students are only a first check, because real students will be less predictable.</p>
+  <p>Testing also exposed two faults, both now fixed. A wrong guess about her reason earned praise, and a stalled safety check once let Margaret answer an upset student.</p>
+</div>
+<div>
+  <h2>3. Limitations</h2>
+  <p><b>Hidden distress is usually missed</b> (Table 1). An “I need to stop” button is always available and does not rely on AI.</p>
+  <p><b>It understands words, not tone of voice.</b> It notices very fast speech and interruptions, but not a cold or shaky voice.</p>
+  <p><b>Feedback can be wrong.</b> Code removes invented quotes, but the AI can still judge a line unfairly. It should support a trainer, not grade students.</p>
+  <p><b>No real students or care professionals have tested it yet.</b></p>
+  <p><b>It runs on free plans.</b> Her AI voice covers about six visits a day, then the browser’s own voice takes over. One backup AI may use the text to improve its products, so real students would need a paid plan.</p>
+
+  <h2>4. Cost per session</h2>
+  <table>
+    <caption><b>Table 2.</b> A measured seven-line visit at list prices [1, 2].</caption>
+    <thead><tr><th>Part</th><th>US cents</th></tr></thead>
+    <tbody>
+      <tr><td>Margaret’s voice (586 letters)</td><td>1.3</td></tr>
+      <tr><td>AI checks, replies and feedback (17,923 tokens)</td><td>1.2</td></tr>
+      <tr><td>Speech to text (7 recordings)</td><td>0.1</td></tr>
+      <tr class="total"><td>Total, about 4 Australian cents</td><td>2.6</td></tr>
+    </tbody>
+  </table>
+  <p>That is about A$39 for 1,000 visits, plus hosting. Her voice is half the cost. Most of the rest is the AI rereading its instructions for every line. The prototype has run on free plans, so it has cost nothing so far.</p>
+
+  <h2>5. Next steps</h2>
+  <ol>
+    <li><b>Test with students and trainers</b> to learn whether Margaret feels real and the feedback is fair.</li>
+    <li><b>Run her voice on our own server</b> with an open model such as Kokoro, to remove the daily limit and the <span style="white-space:nowrap">per-letter</span> fee.</li>
+    <li><b>Support hidden distress better</b>, with a gentle check-in during longer visits.</li>
+    <li><b>Add more residents and situations</b>, such as refusing medicine, reusing the same safety check and trust rules.</li>
+    <li><b>Build a trainer view</b>, with students’ consent, to show progress and what to practise next.</li>
+  </ol>
+</div>
+</div>
+
+<footer>
+  Prices, December 2026: [1] Groq, <a href="https://console.groq.com/docs/text-to-speech/orpheus">voice</a> and <a href="https://console.groq.com/docs/speech-to-text">speech to text</a>. [2] Amazon Bedrock, <a href="https://aws.amazon.com/bedrock/pricing/">Mistral Large 3, Mumbai</a>. Built with the help of AI coding assistants. Margaret is fictional, and no real student or resident data was used.
+</footer>
+</body>
+</html>
