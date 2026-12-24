@@ -1,0 +1,463 @@
+// The page: listens, speaks, and shows Margaret's door. All decisions are made on the server.
+
+const $ = (id) => document.getElementById(id);
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const synth = window.speechSynthesis;
+
+const state = {
+  socket: null,
+  provider: { provider: "demo" }, // a visitor's key lives here, in memory only
+  turn: 0,
+  typing: false,
+  mood: { trust: 35, stage: "wary" },
+  releasedAt: null, // when the student stopped talking
+  waits: [], // from the student stopping to Margaret's voice starting
+};
+
+// ---------------------------------------------------------------- speaking
+
+const voice = {
+  queue: [],
+  current: null,
+  heard: "", // what the student has actually heard of this reply
+  margaret: null,
+
+  load() {
+    const english = synth?.getVoices().filter((v) => v.lang.startsWith("en")) ?? [];
+    if (!english.length) return;
+    // Best first: natural Australian and British voices, then whatever is there.
+    const wanted = [/Natasha/, /Sonia/, /Libby/, /Google UK English Female/, /Catherine/, /Hazel/, /Karen/, /Martha/, /Serena/];
+    const pick = wanted.map((re) => english.find((v) => re.test(v.name))).find(Boolean);
+    const chosen = $("voice").value;
+    $("voice").replaceChildren(...english.map((v) => new Option(`${v.name.replace(/^Microsoft /, "")} (${v.lang})`, v.name)));
+    this.margaret = english.find((v) => v.name === chosen) || pick || english[0];
+    $("voice").value = this.margaret.name;
+    // The app must never sound like Margaret when it steps in.
+    this.guide = english.find((v) => /Google US English|Jenny|Aria|Guy|Mark|David|Samantha/.test(v.name) && v !== this.margaret)
+      || english.find((v) => v !== this.margaret);
+  },
+
+  say(text, who, turn, done) {
+    if (!synth) { this.heard += ` ${text}`; done?.(); return; }
+    this.queue.push({ text, who, turn, done });
+    if (!this.current) this.next();
+  },
+
+  next() {
+    const item = this.queue.shift();
+    this.current = item ?? null;
+    document.body.classList.toggle("speaking", item?.who === "margaret");
+    if (!item) return;
+    const speech = new SpeechSynthesisUtterance(item.text);
+    const chosen = item.who === "margaret" ? this.margaret : this.guide;
+    if (chosen) { speech.voice = chosen; speech.lang = chosen.lang; }
+    speech.rate = item.who === "margaret" ? { closed: 1.08, wary: 1, open: 0.95 }[state.mood.stage] ?? 1 : 1;
+    speech.pitch = item.who === "margaret" ? 0.92 : 1;
+    const before = this.heard;
+    speech.onstart = () => {
+      if (item.who === "margaret" && state.releasedAt) {
+        state.waits.push(performance.now() - state.releasedAt);
+        state.releasedAt = null;
+      }
+    };
+    speech.onboundary = (e) => { if (this.current === item) this.heard = `${before} ${item.text.slice(0, e.charIndex)}`; };
+    speech.onend = speech.onerror = () => {
+      if (this.current !== item) return; // cancelled
+      this.heard = `${before} ${item.text}`;
+      item.done?.();
+      this.next();
+    };
+    synth.speak(speech);
+  },
+
+  // Stops at once. Returns true if Margaret was cut off.
+  stop() {
+    const wasTalking = this.current?.who === "margaret";
+    this.queue = [];
+    this.current = null;
+    synth?.cancel();
+    document.body.classList.remove("speaking");
+    return wasTalking;
+  },
+};
+if (synth) { voice.load(); synth.onvoiceschanged = () => voice.load(); }
+
+function knockSound() {
+  try {
+    const audio = new AudioContext();
+    for (const at of [0, 0.19, 0.38]) {
+      const osc = audio.createOscillator(), gain = audio.createGain();
+      osc.frequency.setValueAtTime(170, audio.currentTime + at);
+      osc.frequency.exponentialRampToValueAtTime(60, audio.currentTime + at + 0.08);
+      gain.gain.setValueAtTime(0.5, audio.currentTime + at);
+      gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + at + 0.12);
+      osc.connect(gain).connect(audio.destination);
+      osc.start(audio.currentTime + at);
+      osc.stop(audio.currentTime + at + 0.15);
+    }
+    setTimeout(() => audio.close(), 1000);
+  } catch { /* the visit works without the sound */ }
+}
+
+// --------------------------------------------------------------- listening
+
+const ear = { active: null, wanted: false, pressedAt: 0, latched: false };
+
+function startListening() {
+  if (ear.active || state.typing || document.body.dataset.screen !== "visit") return;
+  const interrupted = cutIn();
+  const rec = new Recognition();
+  rec.lang = "en-AU";
+  rec.continuous = true;
+  rec.interimResults = true;
+  let text = "", began = null, ended = null, problem = "";
+  rec.onresult = (e) => {
+    began ??= performance.now();
+    ended = performance.now();
+    text = Array.from(e.results, (r) => r[0].transcript).join(" ").replace(/\s+/g, " ").trim();
+    $("you").textContent = text;
+  };
+  rec.onspeechstart = () => { began ??= performance.now(); };
+  rec.onerror = (e) => { problem = e.error; };
+  rec.onend = () => {
+    if (ear.active !== rec) return;
+    ear.active = null;
+    ear.latched = false;
+    showListening(false);
+    if (text) {
+      const seconds = (ended - began) / 1000, words = text.split(" ").length;
+      // Short bursts give silly numbers, so only measure a proper sentence.
+      const wpm = words >= 8 && seconds > 1.5 ? Math.round((words / seconds) * 60) : null;
+      sendLine(text, wpm, interrupted);
+    } else {
+      status({
+        "not-allowed": "The microphone is blocked. Allow it in your browser's address bar, or type instead.",
+        "service-not-allowed": "This browser won't turn speech into text. Use Chrome or Edge, or type instead.",
+        "audio-capture": "No microphone found. Plug one in, or type instead.",
+        network: "Speech recognition couldn't connect. Try again, or type instead.",
+      }[problem] ?? "Nothing was heard. Hold the button while you speak.");
+    }
+  };
+  ear.active = rec;
+  try { rec.start(); showListening(true); } catch { ear.active = null; }
+}
+
+function stopListening() {
+  if (!ear.active) return;
+  state.releasedAt = performance.now();
+  $("talk-label").textContent = "One moment";
+  ear.active.stop();
+}
+
+function showListening(on) {
+  $("talk").classList.toggle("listening", on);
+  $("talk-label").textContent = on ? "Listening" : "Hold to talk";
+  if (on) status("");
+}
+
+// Hold to talk, or tap once to start and again to stop for anyone who can't hold a button.
+function press() {
+  if (ear.latched) { ear.latched = false; stopListening(); return; }
+  ear.pressedAt = performance.now();
+  startListening();
+}
+function release() {
+  if (!ear.active || ear.latched || !ear.pressedAt) return;
+  const quickTap = performance.now() - ear.pressedAt < 350;
+  ear.pressedAt = 0;
+  if (quickTap) { ear.latched = true; $("talk-label").textContent = "Listening, tap to stop"; } else stopListening();
+}
+
+// The student spoke over Margaret: tell the server what they really heard.
+function cutIn() {
+  const wasTalking = voice.stop();
+  if (wasTalking) send({ type: "interrupted", turn: state.turn, heard: voice.heard.trim() });
+  return wasTalking;
+}
+
+// ------------------------------------------------------------ conversation
+
+const send = (msg) => { if (state.socket?.readyState === WebSocket.OPEN) state.socket.send(JSON.stringify(msg)); };
+const status = (text) => { $("status").textContent = text; };
+
+function sendLine(text, wordsPerMinute, interrupted) {
+  $("you").textContent = `You said: ${text}`;
+  $("line").textContent = "";
+  fitWords();
+  status("Margaret is thinking");
+  state.releasedAt ??= performance.now();
+  send({ type: "said", text, words_per_minute: wordsPerMinute, interrupted });
+}
+
+// Long replies get smaller type, so the words never run up into the Settings link.
+function fitWords() {
+  $("visit").classList.toggle("long", $("you").textContent.length + 2 * $("line").textContent.length > 330);
+}
+
+function showMood({ trust, stage }) {
+  state.mood = { trust, stage };
+  document.body.dataset.stage = stage;
+}
+
+const handlers = {
+  mood: showMood,
+  turn_start(e) { state.turn = e.turn; voice.heard = ""; },
+  say(e) {
+    status("");
+    const line = $("line");
+    line.textContent = `${line.textContent} ${e.text}`.trim();
+    fitWords();
+    voice.say(e.text, e.voice, e.turn);
+  },
+  turn_end() {},
+  pause(e) {
+    voice.stop();
+    status("");
+    $("line").textContent = "";
+    document.body.dataset.stage = "shut";
+    $("pause-text").textContent = e.text;
+    $("pause-resume").hidden = e.level === "urgent";
+    $("pause-resume").textContent = e.level === "check" ? "I'm okay, carry on" : "Go back to Margaret";
+    $("pause-stop").textContent = e.level === "check" ? "I'd rather stop" : "Finish here";
+    $("pause").showModal();
+    voice.say(e.text, "guide", e.turn);
+  },
+  resumed() {
+    showMood(state.mood);
+    $("you").textContent = "";
+    status("You're back with Margaret. Carry on when you're ready.");
+  },
+  limit(e) { status(e.text); },
+  error(e) { state.releasedAt = null; $("finish").disabled = false; $("talk").disabled = false; status(e.text); },
+  start_failed(e) { showScreen("intro"); $("intro-message").textContent = e.text; },
+  feedback_started() { $("finish").disabled = $("talk").disabled = true; $("line").textContent = ""; $("you").textContent = ""; status("Writing your feedback. This takes a few seconds."); },
+  feedback(e) { showReport(e); },
+  models(e) {
+    $("models").replaceChildren(...(e.models ?? []).map((m) => new Option(m, m)));
+    $("models-message").textContent = e.error ?? `${e.models.length} models found. Start typing in the box to choose one.`;
+  },
+};
+
+function connect() {
+  return new Promise((resolve, reject) => {
+    if (state.socket?.readyState === WebSocket.OPEN) return resolve();
+    const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+    socket.onopen = () => { state.socket = socket; resolve(); };
+    socket.onerror = reject;
+    socket.onmessage = (e) => { const msg = JSON.parse(e.data); handlers[msg.type]?.(msg); };
+    socket.onclose = () => {
+      if (state.socket === socket && document.body.dataset.screen === "visit") {
+        voice.stop();
+        showScreen("intro");
+        $("intro-message").textContent = "The connection dropped and the visit ended. Knock again to start a new one.";
+      }
+    };
+  });
+}
+
+async function knock() {
+  $("intro-message").textContent = "";
+  $("knock").disabled = true;
+  document.body.classList.add("knocking");
+  knockSound();
+  try {
+    await connect();
+    await new Promise((r) => setTimeout(r, 900));
+    Object.assign(state, { turn: 0, releasedAt: null, waits: [] });
+    voice.heard = "";
+    for (const id of ["you", "line", "status"]) $(id).textContent = "";
+    $("finish").disabled = $("talk").disabled = false;
+    showScreen("visit");
+    status("You knock and wait.");
+    send({ type: "start", ...state.provider });
+    if (!Recognition) { setTyping(true); status("Voice input needs Chrome or Edge, so you can type here instead."); }
+  } catch {
+    $("intro-message").textContent = "The app's server isn't answering. Check your internet and knock again.";
+  } finally {
+    $("knock").disabled = false;
+    document.body.classList.remove("knocking");
+  }
+}
+
+function showScreen(name) {
+  document.body.dataset.screen = name;
+  if (name === "intro") document.body.dataset.stage = "shut";
+  window.scrollTo(0, 0);
+}
+
+function setTyping(on) {
+  state.typing = on;
+  $("type-form").hidden = !on;
+  $("talk").hidden = on;
+  $("toggle-type").textContent = on ? "Talk instead" : "Type instead";
+  if (on) $("typed").focus();
+}
+
+// ------------------------------------------------------------------ report
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function point(title, item) {
+  const box = el("div", "", "point");
+  box.append(el("h3", title), el("blockquote", `\u201c${item.quote}\u201d`), el("p", item.why));
+  if (item.instead) box.append(el("p", `Next time, try: \u201c${item.instead.replace(/^["\u201c]|["\u201d]$/g, "")}\u201d`, "instead"));
+  return box;
+}
+
+const REASONS = {
+  acknowledged_feelings: "you recognised how she felt", offered_choice: "you gave her a choice", asked_permission: "you asked first",
+  accepted_no: "you respected her no", protected_privacy: "you offered privacy or warmth", dismissed_feelings: "you brushed off her worry",
+  gave_order: "you told her what to do", threatened: "it sounded like a threat", talked_down: "it talked down to her", ignored_no: "you carried on after she said no",
+  assumed_reason: "you told her what was wrong instead of asking",
+};
+const GOOD = new Set(["acknowledged_feelings", "offered_choice", "asked_permission", "accepted_no", "protected_privacy"]);
+const DOOR_WIDTH = (trust) => (trust < 25 ? 79 : trust < 60 ? 41 : 12); // matches the big door
+
+function effect(step) {
+  const up = step.change > 0;
+  const named = (good) => step.signals.filter((s) => GOOD.has(s) === good).map((s) => REASONS[s]);
+  if (step.change === 0) {
+    // The door can't move further, but what they did still matters.
+    const bad = named(false), list = bad.length ? bad : named(true);
+    const door = step.trust === 100 && !bad.length ? "The door was already wide open" : step.trust === 0 ? "She had already shut you out" : "The door stayed as it was";
+    return `${door}${list.length ? `: ${list.join(", ")}` : ""}.`;
+  }
+  const why = named(up);
+  if (!up && step.fast) why.push("you spoke very fast");
+  if (!up && step.interrupted) why.push("you spoke over her");
+  if (!why.length) why.push({ patient: "you were warm and unhurried", neutral: "you were polite", rushed: "it felt rushed", forceful: "it felt forceful" }[step.tone]);
+  return `${up ? "She trusted you more" : "She trusted you less"}: ${why.join(", ")}.`;
+}
+
+function showReport(e) {
+  const report = $("report");
+  report.replaceChildren();
+  voice.stop();
+  const again = el("button", e.distressed ? "Back to the start" : "Visit Margaret again", "main");
+  again.onclick = () => showScreen("intro");
+  const actions = el("div", "", "actions");
+  actions.append(again);
+
+  if (e.distressed) {
+    report.append(el("h1", "Stopping was the right call."),
+      el("p", "Some of these conversations hit close to home. There's no feedback on this visit, and nothing you said has been saved.", "summary"),
+      el("p", "Please talk to your trainer today about how it felt. You can come back to Margaret another time, or not at all."), actions);
+  } else {
+    report.append(el("h1", "How your visit went"), el("p", e.summary, "summary"));
+    for (const [key, title] of [["communication", "Communication"], ["consent", "Consent"], ["dignity", "Dignity"]]) {
+      if (!e.enough) break;
+      const area = el("section", "", "area"), points = el("div");
+      if (e[key].went_well) points.append(point("What worked", e[key].went_well));
+      if (e[key].try_next) points.append(point("What to change", e[key].try_next));
+      if (!points.children.length) points.append(el("p", "Nothing stood out here in this visit."));
+      area.append(el("h2", title), points);
+      report.append(area);
+    }
+    if (e.reason) {
+      const why = el("section", "", "area"), found = el("div");
+      found.append(el("p", e.reason.told ? e.reason.text : "She never told you. There was something behind her no, and she only shares it with someone she trusts. See if you can find out next time."));
+      why.append(el("h2", "Her reason"), found);
+      report.append(why);
+    }
+    if (e.journey?.length) {
+      const journey = el("section", "", "journey"), list = el("ol");
+      journey.append(el("h2", "How Margaret felt as you talked"), el("p", "The door shows how much she trusted you after each thing you said."));
+      for (const step of e.journey) {
+        const item = el("li"), mini = el("span", "", "mini"), leaf = el("span"), words = el("div");
+        leaf.style.width = `${DOOR_WIDTH(step.trust)}%`;
+        mini.append(leaf);
+        words.append(el("span", `\u201c${step.text}\u201d`), el("small", effect(step)));
+        item.append(mini, words);
+        list.append(item);
+      }
+      journey.append(list);
+      report.append(journey);
+    }
+    report.append(el("p", "This feedback was written by AI and can be wrong. Talk it through with your trainer."), actions);
+    if (e.stats) {
+      const waits = [...state.waits].sort((a, b) => a - b), details = el("details");
+      const facts = [`${e.stats.turns} turns, ${e.stats.model_calls} AI calls, ${e.stats.input_tokens + e.stats.output_tokens} tokens.`];
+      if (waits.length) facts.push(`From when you stopped talking to when Margaret spoke: usually ${(waits[Math.floor(waits.length / 2)] / 1000).toFixed(1)} seconds.`);
+      if (e.stats.cost_usd !== undefined) facts.push(`AI cost: US$${e.stats.cost_usd.toFixed(4)}.`);
+      details.append(el("summary", "Technical details"), el("p", facts.join(" ")));
+      report.append(details);
+    }
+  }
+  showScreen("report");
+  report.focus();
+}
+
+// ---------------------------------------------------------------- settings
+
+async function loadConfig() {
+  const config = await (await fetch("/api/config")).json();
+  const options = config.providers.map((p) => new Option(`${p.label}, with my own key`, p.id));
+  if (config.demo) options.unshift(new Option("Demo, no key needed", "demo"));
+  $("provider").replaceChildren(...options);
+  $("where").textContent = config.demo ? (config.demo_host.includes("bedrock") ? "Amazon Bedrock" : config.demo_host) : "the AI provider you choose";
+  if (!config.demo) $("intro-message").textContent = "This copy has no demo key. Add your own key in Settings first.";
+  showOwnKey();
+}
+
+function showOwnKey() {
+  const provider = $("provider").value;
+  $("own-key").hidden = provider === "demo";
+  $("own-address").hidden = provider !== "custom";
+}
+
+function readProvider() {
+  const provider = $("provider").value;
+  if (provider === "demo") return { provider };
+  return { provider, api_key: $("api-key").value.trim(), model: $("model").value.trim(), base_url: $("base-url").value.trim() };
+}
+
+$("open-settings").onclick = () => { $("settings-note").hidden = document.body.dataset.screen !== "visit"; $("settings").showModal(); };
+$("provider").onchange = () => { showOwnKey(); $("model").value = ""; $("models").replaceChildren(); };
+$("settings").onclose = () => {
+  state.provider = readProvider();
+  if (state.provider.provider !== "demo") {
+    $("where").textContent = $("provider").selectedOptions[0].text.replace(", with my own key", "");
+    $("intro-message").textContent = "";
+  }
+};
+$("voice").onchange = () => { voice.margaret = synth.getVoices().find((v) => v.name === $("voice").value); };
+$("try-voice").onclick = () => { voice.stop(); voice.say("Hello dear. Who's that at the door?", "margaret"); };
+$("load-models").onclick = async () => {
+  $("models-message").textContent = "Asking the provider for its models.";
+  try { await connect(); send({ type: "list_models", ...readProvider() }); } catch { $("models-message").textContent = "The app's server isn't answering."; }
+};
+
+// ---------------------------------------------------------------- controls
+
+$("knock").onclick = knock;
+const talk = $("talk");
+talk.onpointerdown = (e) => { e.preventDefault(); talk.focus(); talk.setPointerCapture(e.pointerId); press(); };
+talk.onpointerup = talk.onpointercancel = release;
+talk.oncontextmenu = (e) => e.preventDefault();
+const spaceTalks = (e) => e.code === "Space" && document.body.dataset.screen === "visit" && !state.typing
+  && !document.querySelector("dialog[open]") && (e.target === talk || !e.target.closest("button, input, select, summary"));
+document.addEventListener("keydown", (e) => { if (spaceTalks(e)) { e.preventDefault(); if (!e.repeat && !talk.disabled) press(); } });
+document.addEventListener("keyup", (e) => { if (spaceTalks(e)) { e.preventDefault(); release(); } });
+
+$("toggle-type").onclick = () => setTyping(!state.typing);
+$("type-form").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("typed").value.trim();
+  if (!text) return;
+  $("typed").value = "";
+  cutIn(); // cutting in by typing isn't rude, so it isn't counted against them
+  sendLine(text, null, false);
+  $("typed").focus();
+};
+$("finish").onclick = () => { cutIn(); send({ type: "finish" }); };
+$("need-stop").onclick = () => { voice.stop(); send({ type: "stop" }); };
+$("pause").oncancel = (e) => e.preventDefault(); // Escape shouldn't answer this question for them
+$("pause-stop").onclick = () => { voice.stop(); $("pause").close(); send({ type: "stop" }); };
+$("pause-resume").onclick = () => { voice.stop(); $("pause").close(); send({ type: "resume" }); };
+
+loadConfig().catch(() => { $("intro-message").textContent = "The app's server isn't answering. Refresh the page."; });

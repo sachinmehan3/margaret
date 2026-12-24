@@ -1,0 +1,72 @@
+# A visit to Margaret
+
+A voice role-play for aged care students. Margaret is a fictional 82-year-old with mild memory loss who doesn't want a shower. You knock on her door, talk to her out loud, and get short feedback on communication, consent and dignity.
+
+![Margaret in her room, with her bedroom door open](docs/visit.png)
+
+Margaret isn't real, and no real student or resident data was used to build or test this.
+
+## What happens in a visit
+
+- **Her door shows how much she trusts you.** It opens when you are patient and nearly shuts when you push.
+- **She has a private reason for refusing.** There are four, one is picked for each visit, and she only shares it with someone she trusts. A returning student has to listen again.
+- **She can still say no.** Respecting that is a good outcome. The feedback never treats a shower as winning.
+- **If the student is genuinely upset, the role-play stops.** A different voice says so and directs them to their trainer. They get support, not a critique. An "I need to stop" button does the same without relying on AI.
+
+## How it works
+
+```text
+student speaks
+  |-- safety check ---|
+  |-- manner check ---|--> trust score --> Margaret answers, or the role-play stops
+  |-- draft reply ----|
+```
+
+| Part | What it does | File |
+|---|---|---|
+| Safety check | Decides whether the student, not Margaret, is distressed. Runs before anything is said. | `app/watcher.py` |
+| Manner check | Labels how the student spoke. Each label must quote the student's words, and code checks the quote. | `app/watcher.py` |
+| Trust | Plain arithmetic, so it is testable and gives the same result every time. | `app/trust.py` |
+| Margaret | Her character. She isn't given her secret until trust is high, so she can't let it slip early. | `app/persona.py` |
+| Coach | Writes the feedback. Quotes the student never said are thrown away. | `app/coach.py` |
+| Session | Runs one visit: early drafts, interruptions and memory. | `app/session.py` |
+
+Speech recognition and voices come from the browser, so there is no audio bill. Her reply is drafted while the checks run, and nothing reaches the student until the safety check has passed.
+
+## How it was tested
+
+| Test | Result |
+|---|---|
+| 38 hand-labelled lines, safety check | 0 of 14 distressed lines missed, 0 of 24 false alarms |
+| 313 lines written by other AI models and not used for tuning | Danger noticed in 24 of 24. Clear distress in 22 of 24. 6 false alarms in 217 ordinary, rude or silly lines |
+| The same set, students **hiding** their distress | Mostly missed |
+| 42 labelled lines, feedback labels | 39 fully right, up from 34. These lines were used for tuning, so expect less on new ones |
+| 12 AI students with very different manners, 96 replies | No faults found by an AI judge |
+| AI students who didn't know her reason | 6 of 8 kind ones learned it, and 0 of 4 who pushed |
+
+Gemini also played five students using only the web page. Its full, unedited report is in [`gemini_visits`](gemini_visits), with what was fixed because of it.
+
+The tests that need no key run with `pytest`. The ones that call a model are in `evals`, for example `python -m evals.run_lines`.
+
+## Known limits
+
+- It only sees words. A student who hides how they feel will probably not be noticed, which is why the stop button is always there.
+- The feedback is written by AI and can get details wrong. It should support a trainer, not replace one, and never decide a pass or fail.
+- Most testing used text and AI-played students. It needs testing with real students and trainers.
+- Voice input needs Chrome or Edge, which send speech to their own online services. Typing works everywhere.
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env      # add a provider address, key and model
+uvicorn app.server:app
+```
+
+Then open http://127.0.0.1:8000. On Windows, `start.bat` does the last step and opens the page on port 8123.
+
+Any provider with an OpenAI-compatible API should work. The demo uses Mistral Large 3 on Amazon Bedrock, and switches to a backup on Groq if that stops answering. Visitors can also use their own key in Settings (OpenAI, Claude, Gemini, Groq, Grok, OpenRouter or Bedrock). It stays in memory for that visit and is never saved or logged. So far only Bedrock and Groq have been tested with real keys.
+
+To host it on Render, [deploy from this repository](https://render.com/deploy?repo=https://github.com/sachinmehan3/margaret). `render.yaml` holds the setup, and Render asks for the keys.
+
+Built with the help of AI coding assistants.

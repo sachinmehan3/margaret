@@ -1,0 +1,150 @@
+:root {
+  --wall: #dce9e4;
+  --lower-wall: #a9c7be;
+  --rail: #8a5a3c;
+  --door: #2f5d6b;
+  --brass: #e0b04c;
+  --light: #f3e3b0;
+  --ink: #16292e;
+  --paper: #ffffff;
+  --rail-at: 66vh;
+  --angle: 0deg;
+  font-family: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", Verdana, sans-serif;
+  font-size: 112.5%;
+  line-height: 1.5;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; background: var(--wall); }
+h1, h2, h3, p { margin: 0; text-wrap: pretty; }
+
+/* The corridor: two paint colours split by a handrail, like most care homes */
+.corridor {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(16rem, 5fr) 7fr;
+  grid-template-rows: var(--rail-at) auto;
+  column-gap: clamp(2rem, 6vw, 6rem);
+  padding: 0 clamp(1.25rem, 6vw, 6rem);
+  background: linear-gradient(var(--wall) 0 var(--rail-at), var(--rail) var(--rail-at) calc(var(--rail-at) + 0.9rem), var(--lower-wall) calc(var(--rail-at) + 0.9rem));
+}
+body[data-screen="report"] .corridor, body:not([data-screen="report"]) .report { display: none; }
+body[data-screen="intro"] #visit, body[data-screen="intro"] #controls, body[data-screen="visit"] .intro { display: none; }
+
+.doorway {
+  grid-row: 1 / 3;
+  align-self: end;
+  justify-self: center;
+  position: relative;
+  width: min(100%, 47vh);
+  aspect-ratio: 3 / 5;
+  max-height: 90vh;
+  border: 0.9rem solid #f7faf8;
+  border-bottom: 0;
+  background: var(--light);
+  perspective: 1400px;
+  overflow: hidden;
+}
+.room { position: absolute; inset: 0; width: 100%; height: 100%; }
+.door {
+  position: absolute;
+  inset: 0;
+  background: var(--door);
+  transform-origin: left center;
+  transform: rotateY(var(--angle));
+  transition: transform 1.4s cubic-bezier(0.3, 0.9, 0.3, 1);
+  box-shadow: inset 0 0 0 1.4rem #37697a, inset 0 0 0 1.55rem #28505c;
+}
+body[data-stage="closed"] { --angle: 38deg; }
+body[data-stage="wary"] { --angle: 66deg; }
+body[data-stage="open"] { --angle: 83deg; }
+.plate { position: absolute; top: 13%; left: 50%; translate: -50%; padding: 0.3rem 0.9rem; background: var(--brass); font-weight: 700; border-radius: 2px; }
+.glass { position: absolute; left: 27%; right: 27%; top: 25%; height: 28%; background: #bcd8d6; box-shadow: inset 0 0 0 5px #28505c; }
+.handle { position: absolute; right: 11%; top: 58%; width: 13%; height: 0.7rem; border-radius: 1rem; background: var(--brass); }
+.knocking .door { animation: knock 0.5s; }
+@keyframes knock { 0%, 40%, 80% { translate: 0; } 20%, 60% { translate: 0 2px; } }
+
+.face { display: none; }
+body[data-stage="closed"] .face.closed, body[data-stage="wary"] .face.wary, body[data-stage="open"] .face.open, body[data-stage="shut"] .face.wary { display: block; }
+.head { transform-origin: 238px 385px; transition: transform 1s; }
+body[data-stage="closed"] .head { transform: rotate(7deg) translateX(5px); }
+body[data-stage="open"] .head { transform: rotate(-4deg); }
+body.speaking .margaret { animation: talk 1.1s ease-in-out infinite alternate; }
+@keyframes talk { to { transform: translateY(-2px); } }
+
+.words { grid-column: 2; align-self: end; padding: 5rem 0 2.5rem; max-width: 38rem; }
+.words.intro p + p { margin-top: 0.8rem; }
+.begin { grid-column: 2; align-self: start; padding: 2.4rem 0 2rem; display: grid; gap: 1rem; justify-items: start; max-width: 38rem; }
+h1 { font-size: clamp(2rem, 4.2vw, 3.3rem); line-height: 1.08; letter-spacing: -0.02em; font-weight: 700; margin-bottom: 1.1rem; }
+.privacy { font-size: 0.89rem; }
+summary { cursor: pointer; font-weight: 500; }
+.privacy p { margin-top: 0.5rem; }
+.message:empty { display: none; }
+.message { background: var(--paper); padding: 0.6rem 0.9rem; border-left: 4px solid #a3314a; }
+
+.you { color: #3d575d; margin-bottom: 1rem; }
+.you:empty { display: none; }
+.line { font-size: clamp(1.6rem, 3.2vw, 2.6rem); line-height: 1.22; letter-spacing: -0.01em; font-weight: 500; min-height: 2.5em; }
+.long .you { font-size: 0.94rem; line-height: 1.4; margin-bottom: 0.7rem; }
+.long .line { font-size: clamp(1.25rem, 2.1vw, 1.7rem); line-height: 1.3; }
+.status { min-height: 1.5em; margin-top: 0.8rem; color: #3d575d; }
+
+.controls { grid-column: 2; align-self: start; padding: 2.6rem 0 2rem; display: flex; flex-wrap: wrap; gap: 0.8rem 1.2rem; align-items: center; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border-radius: 0.5rem; min-height: 3rem; }
+.main { background: var(--ink); color: #fff; border: 2px solid var(--ink); padding: 0.6rem 1.4rem; font-weight: 700; }
+.main:hover { background: #26434b; }
+.quiet { background: none; border: 0; padding: 0.5rem 0.4rem; text-decoration: underline; text-underline-offset: 0.25em; }
+.quiet:hover { text-decoration-thickness: 2px; }
+.talk { min-height: 4.6rem; min-width: 15rem; font-size: 1.25rem; border-radius: 2.3rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+.talk.listening { background: #a3314a; border-color: #a3314a; }
+button:disabled { opacity: 0.55; cursor: default; }
+:focus-visible { outline: 3px solid #a3314a; outline-offset: 3px; }
+.settings-button { position: absolute; top: 1rem; right: clamp(1.25rem, 6vw, 6rem); z-index: 2; }
+.row { display: flex; gap: 0.7rem; align-items: center; flex-wrap: wrap; }
+.row.end { justify-content: flex-end; margin-top: 1rem; }
+#type-form { flex: 1 1 100%; }
+input, select { background: var(--paper); border: 2px solid var(--ink); border-radius: 0.4rem; padding: 0.6rem 0.8rem; min-height: 3rem; flex: 1 1 12rem; min-width: 0; width: 100%; }
+
+/* Out of role: plain, still, nothing of Margaret's */
+dialog { border: 0; border-radius: 0.6rem; padding: clamp(1.3rem, 4vw, 2.4rem); max-width: 36rem; width: calc(100% - 2rem); color: var(--ink); }
+dialog::backdrop { background: rgb(22 41 46 / 0.72); }
+#pause p { font-size: 1.4rem; line-height: 1.4; margin-bottom: 1.6rem; }
+#settings label { display: block; font-weight: 700; margin: 1.1rem 0 0.3rem; }
+#settings select, #settings input { width: auto; }
+#settings > form > select, #own-key > input, #own-address > input { width: 100%; }
+.hint { font-size: 0.89rem; color: #3d575d; margin-top: 0.4rem; }
+
+/* After the visit */
+.report { max-width: 62rem; margin: 0 auto; padding: 4.5rem clamp(1.25rem, 5vw, 3rem) 5rem; outline: 0; }
+.report h1 { max-width: 20ch; }
+.report .summary { font-size: 1.25rem; max-width: 60ch; margin-bottom: 2.6rem; }
+.report h2 { font-size: 1.5rem; margin-bottom: 0.9rem; }
+.area { display: grid; grid-template-columns: 11rem 1fr; gap: 0.4rem 2rem; padding: 1.6rem 0; border-top: 2px solid var(--lower-wall); }
+.point + .point { margin-top: 1.3rem; }
+.point h3 { font-size: 1rem; }
+blockquote { margin: 0.2rem 0; font-size: 1.2rem; font-weight: 500; }
+.instead { background: var(--light); padding: 0.5rem 0.8rem; margin-top: 0.5rem; display: inline-block; }
+.journey { margin: 3rem 0 2rem; }
+.journey ol { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.9rem; }
+.journey li { display: grid; grid-template-columns: 2.4rem 1fr; gap: 1rem; align-items: center; }
+.mini { width: 2.4rem; height: 3.6rem; background: var(--light); border: 3px solid #f7faf8; border-bottom: 0; }
+.mini span { display: block; height: 100%; background: var(--door); }
+.journey small { display: block; font-size: 0.89rem; color: #3d575d; }
+.report .actions { margin-top: 2rem; }
+.report details { margin-top: 2rem; font-size: 0.94rem; }
+
+@media (max-width: 760px) {
+  :root { --rail-at: 44vh; font-size: 106%; }
+  .corridor { grid-template-columns: 1fr; grid-template-rows: auto auto auto; row-gap: 0; background: linear-gradient(var(--wall) 0 34vh, var(--rail) 34vh calc(34vh + 0.6rem), var(--lower-wall) calc(34vh + 0.6rem) 44vh, var(--wall) 44vh); }
+  .doorway { grid-row: 1; width: auto; height: 40vh; margin-top: 4vh; border-width: 0.6rem; }
+  .plate { font-size: 0.8rem; }
+  .words { grid-column: 1; grid-row: 2; padding: 1.5rem 0 1rem; align-self: start; }
+  .controls, .begin { grid-column: 1; grid-row: 3; padding: 0.5rem 0 2rem; }
+  .talk { width: 100%; }
+  .area { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; }
+}

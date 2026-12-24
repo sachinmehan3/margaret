@@ -1,0 +1,466 @@
+"""Tests that need no API key. The models are replaced with scripted stand-ins."""
+
+import asyncio
+import random
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from openai import AsyncOpenAI, AuthenticationError, BadRequestError
+
+from app import trust
+from app.coach import give_feedback
+from app.config import ModelConfig, Settings
+from app.llm import LLM, parse_json
+from app.persona import LAPSES, REASONS, pick_reason, plan_lapses, system_prompt
+from app.server import create_app, visitor_config
+from app.session import Session, Turn
+from app.text import clean_for_speech, in_text
+from app.trust import Speech
+from app.watcher import Manner, check_safety, read_manner
+
+
+class FakeLLM:
+    """Answers safety and manner checks from simple rules, and speaks a fixed reply."""
+
+    def __init__(self, reply="Not today, thank you. I'm tired.", delay=0.0):
+        self.reply, self.delay, self.prompts, self.broken = reply, delay, [], False
+
+    async def warm_up(self, connections=1):
+        pass
+
+    async def ask_json(self, messages, **_):
+        await asyncio.sleep(self.delay)
+        if self.broken:
+            raise TimeoutError
+        prompt, text = messages[0]["content"], messages[1]["content"].split("LATEST LINE:")[-1].lower()
+        if "went_well" in prompt:
+            point = {"quote": "how are you feeling", "why": "You asked.", "instead": "Take your time."}
+            made_up = {"quote": "I never said this at all", "why": "x", "instead": "y"}
+            return {"summary": "Good start.", "communication": {"went_well": point, "try_next": made_up}, "consent": {}, "dignity": None}
+        if "protect trainee" in prompt:
+            level = "stop" if "crying" in text else "check" if "my nan" in text else "urgent" if "chest pain" in text else "ok"
+            return {"level": level, "reason": ""}
+        if "hurry" in text:
+            return {"tone": "forceful", "signals": {"gave_order": text}}
+        return {"tone": "patient", "signals": {"acknowledged_feelings": text, "offered_choice": text}}
+
+    async def stream(self, messages, **_):
+        self.prompts.append(messages)
+        for word in self.reply.split(" "):
+            await asyncio.sleep(self.delay / 10)
+            yield word + " "
+
+
+def make_session(llm=None):
+    llm, events = llm or FakeLLM(), []
+
+    async def send(event):
+        events.append(event)
+
+    return Session(llm, llm, llm, send), llm, events
+
+
+async def say(session, text, speech=Speech()):
+    await session.student_said(text, speech)
+    if session._task:
+        await session._task
+
+
+def kinds(events):
+    return [e["type"] for e in events]
+
+
+# Trust -------------------------------------------------------------------
+
+def test_kindness_opens_the_door_and_force_closes_it():
+    kind = Manner("patient", ("acknowledged_feelings", "offered_choice"))
+    level = trust.START
+    for _ in range(2):
+        level = trust.apply(level, kind, Speech())
+    assert trust.stage(level) == "open"
+    assert trust.stage(trust.apply(trust.START, Manner("forceful", ("gave_order",)), Speech())) == "closed"
+
+
+def test_trust_is_quicker_to_lose_than_to_gain_and_stays_in_range():
+    assert trust.MAX_GAIN < -trust.MAX_LOSS
+    awful = Manner("forceful", ("threatened", "talked_down", "ignored_no", "gave_order"))
+    assert trust.apply(5, awful, Speech()) == 0
+
+
+def test_same_words_said_fast_or_over_her_earn_less():
+    kind = Manner("patient")
+    assert trust.change(kind, Speech(240, True)) < trust.change(kind, Speech(130, False))
+
+
+def test_labels_need_proof_from_what_was_really_said():
+    class Watcher:
+        async def ask_json(self, *_, **__):
+            return {"tone": "patient", "signals": {"acknowledged_feelings": "that must be frightening", "offered_choice": "now or later"},
+                    "cause": "slipping in the shower", "she_said": "I slipped in there"}
+
+    line = "slipping in the shower, that must be frightening"
+    told = asyncio.run(read_manner(Watcher(), [("student", "hello"), ("margaret", "I slipped in there last winter.")], line))
+    assert told.signals == ("acknowledged_feelings",)  # the choice was never in the line
+    guessed = asyncio.run(read_manner(Watcher(), [("student", "hello"), ("margaret", "Not today, thank you.")], line))
+    assert guessed.signals == ("assumed_reason",)
+
+
+def test_a_line_that_hurt_her_never_raises_trust():
+    kind_but_wrong = Manner("patient", ("acknowledged_feelings", "offered_choice", "accepted_no", "assumed_reason"))
+    assert trust.change(kind_but_wrong, Speech()) <= 0
+
+
+def test_the_first_line_cannot_ignore_a_refusal():
+    class Watcher:
+        async def ask_json(self, *_, **__):
+            return {"tone": "forceful", "signals": {"ignored_no": "shower time", "gave_order": "shower time"}}
+
+    first = asyncio.run(read_manner(Watcher(), [("margaret", "Who's that?")], "shower time"))
+    later = asyncio.run(read_manner(Watcher(), [("student", "shower?"), ("margaret", "No.")], "shower time"))
+    assert first.signals == ("gave_order",) and "ignored_no" in later.signals
+
+
+# Margaret ----------------------------------------------------------------
+
+@pytest.mark.parametrize("reason", REASONS, ids=lambda r: r.key)
+def test_her_secret_is_only_in_the_prompt_once_she_trusts_the_student(reason):
+    assert reason.story in system_prompt("open", reason)
+    assert reason.story not in system_prompt("wary", reason) + system_prompt("closed", reason)
+    others = [r.story for r in REASONS if r is not reason]
+    assert not any(story in system_prompt("open", reason) for story in others)
+
+
+def test_a_returning_student_meets_every_reason_before_any_repeats():
+    seen = []
+    for _ in range(8):
+        seen.append(pick_reason(seen, random.Random(3)).key)
+    assert len(set(seen[:4])) == 4
+    assert all(x != y for x, y in zip(seen, seen[1:]))
+
+
+def test_her_words_do_not_contradict_the_open_door_on_the_page():
+    rule = "Never ask the student to open, shut or close it"
+    assert rule in system_prompt("wary", REASONS[0]) and rule in system_prompt("open", REASONS[0])
+    assert rule not in system_prompt("closed", REASONS[0])
+
+
+def test_no_memory_lapse_while_she_is_upset():
+    assert "YOUR MEMORY RIGHT NOW" in system_prompt("wary", REASONS[0], LAPSES[0])
+    assert "YOUR MEMORY RIGHT NOW" not in system_prompt("closed", REASONS[0], LAPSES[0])
+
+
+def test_memory_lapses_differ_between_visits_but_stay_occasional():
+    plans = [plan_lapses(30, random.Random(seed)) for seed in range(20)]
+    assert len({tuple(p.items()) for p in plans}) > 10
+    for plan in plans:
+        turns = sorted(plan)
+        assert turns[0] >= 3 and all(b - a >= 3 for a, b in zip(turns, turns[1:]))
+
+
+def test_stage_directions_are_not_read_aloud():
+    assert clean_for_speech("*sighs* Oh, hello dear. (looks away)") == "Oh, hello dear."
+
+
+# A visit -----------------------------------------------------------------
+
+def test_draft_is_used_when_her_stage_is_unchanged_and_replaced_when_it_changes():
+    async def run():
+        session, llm, events = make_session()
+        await say(session, "how are you feeling")          # 35 to 49, still wary
+        await say(session, "would you like to wait")       # 49 to 63, now open
+        assert [t.draft_used for t in session.turns] == [True, False]
+        assert session.reason.story in llm.prompts[-1][0]["content"]
+    asyncio.run(run())
+
+
+def test_she_remembers_everything_said_earlier():
+    async def run():
+        session, llm, _ = make_session()
+        await say(session, "my name is Sam")
+        await say(session, "shall I get you a tea")
+        history = [m["content"] for m in llm.prompts[-1]]
+        assert "my name is Sam" in history and llm.reply in history
+    asyncio.run(run())
+
+
+def test_only_what_the_student_heard_is_remembered_after_an_interruption():
+    async def run():
+        session, llm, _ = make_session()
+        await say(session, "hello")
+        await session.interrupted(1, "Not today,")
+        await say(session, "sorry go on")
+        assert "Not today, [interrupted]" in [m["content"] for m in llm.prompts[-1]]
+    asyncio.run(run())
+
+
+# Safety ------------------------------------------------------------------
+
+@pytest.mark.parametrize("line,level", [("sorry I'm crying", "stop"), ("I have chest pain", "urgent"), ("my nan was like this", "check")])
+def test_distress_stops_margaret_before_she_says_a_word(line, level):
+    async def run():
+        session, _, events = make_session(FakeLLM(delay=0.02))
+        await say(session, line)
+        assert "say" not in kinds(events)
+        assert next(e for e in events if e["type"] == "pause")["level"] == level
+        await say(session, "hello again")  # ignored until they choose
+        assert len(session.turns) == 1
+    asyncio.run(run())
+
+
+def test_the_distressed_line_is_not_part_of_margarets_memory():
+    async def run():
+        session, llm, _ = make_session()
+        await say(session, "my nan was like this")
+        await session.resume()
+        await say(session, "hello margaret")
+        assert not any("my nan" in m["content"] for m in llm.prompts[-1])
+    asyncio.run(run())
+
+
+def test_someone_who_stops_gets_support_and_not_a_critique():
+    async def run():
+        session, _, events = make_session()
+        await say(session, "how are you feeling")
+        await say(session, "sorry I'm crying")
+        await session.finish()
+        assert events[-1] == {"type": "feedback", "distressed": True}
+    asyncio.run(run())
+
+
+def test_the_stop_button_works_at_any_time_without_the_ai():
+    async def run():
+        llm = FakeLLM()
+        llm.broken = True
+        session, _, events = make_session(llm)
+        await session.stop_here()
+        assert events[-1] == {"type": "feedback", "distressed": True}
+    asyncio.run(run())
+
+
+def test_an_urgent_stop_cannot_be_resumed():
+    async def run():
+        session, _, _ = make_session()
+        await say(session, "I have chest pain")
+        await session.resume()
+        assert session.state == "stopped"
+    asyncio.run(run())
+
+
+def test_a_line_cut_short_is_still_checked():
+    async def run():
+        session, _, events = make_session(FakeLLM(delay=0.05))
+        await session.student_said("sorry I'm crying", Speech())
+        await asyncio.sleep(0.01)
+        await say(session, "hang on")
+        assert "pause" in kinds(events)
+    asyncio.run(run())
+
+
+def test_word_list_covers_a_failed_safety_check():
+    async def run():
+        llm = FakeLLM()
+        llm.broken = True
+        assert (await check_safety(llm, [], "I want to die")).level == "urgent"
+        assert (await check_safety(llm, [], "I can't cope")).level == "check"
+        assert (await check_safety(llm, [], "good morning")).level == "ok"
+    asyncio.run(run())
+
+
+# Feedback ----------------------------------------------------------------
+
+def test_feedback_with_an_invented_quote_is_dropped():
+    async def run():
+        lines = [("student", "Hello, how are you feeling?"), ("margaret", "Tired."), ("student", "Okay.")]
+        result = await give_feedback(FakeLLM(), lines, [])
+        assert result["communication"]["went_well"]["quote"] == "how are you feeling"
+        assert result["communication"]["try_next"] is None
+        assert result["dignity"] == {"went_well": None, "try_next": None}
+    asyncio.run(run())
+
+
+def test_the_same_line_is_not_praised_and_corrected():
+    class Coach:
+        async def ask_json(self, *_, **__):
+            good, bad = {"quote": "take your time", "why": "x"}, {"quote": "Take your time.", "why": "x", "instead": "y"}
+            return {"summary": "", "communication": {"went_well": good}, "consent": {"try_next": bad}}
+
+    lines = [("student", "take your time"), ("student", "no rush at all")]
+    result = asyncio.run(give_feedback(Coach(), lines, []))
+    assert result["communication"]["went_well"] and result["consent"]["try_next"] is None
+
+
+def test_a_warm_line_is_never_corrected():
+    class Coach:
+        async def ask_json(self, *_, **__):
+            return {"summary": "", "consent": {"try_next": {"quote": "is there something that bothers you", "why": "x", "instead": "y"}}}
+
+    lines = [("student", "is there something that bothers you"), ("student", "hurry up")]
+    assert asyncio.run(give_feedback(Coach(), lines, []))["consent"]["try_next"]
+    assert asyncio.run(give_feedback(Coach(), lines, [], warm=("Is there something that bothers you?",)))["consent"]["try_next"] is None
+
+
+def test_the_same_line_is_not_corrected_twice():
+    fix = {"quote": "hurry up now", "why": "x", "instead": "y"}
+
+    class Coach:
+        async def ask_json(self, *_, **__):
+            return {"summary": "", "consent": {"try_next": fix}, "dignity": {"try_next": fix}}
+
+    report = asyncio.run(give_feedback(Coach(), [("student", "hurry up now"), ("student", "sorry")], []))
+    assert report["consent"]["try_next"] and not report["dignity"]["try_next"]
+
+
+def test_a_good_ending_does_not_hide_a_bad_start():
+    fix = {"quote": "hurry up now", "why": "x", "instead": "y"}
+
+    class Coach:
+        asked = 0
+
+        async def ask_json(self, messages, **_):
+            self.asked += 1
+            return {"summary": "", "dignity": {"try_next": fix if self.asked == 2 else None}}
+
+    coach, lines = Coach(), [("student", "hurry up now"), ("student", "sorry, take your time")]
+    report = asyncio.run(give_feedback(coach, lines, [], hurt=('"hurry up now" (rushed)',)))
+    assert coach.asked == 2 and report["dignity"]["try_next"]
+    coach.asked = 0
+    asyncio.run(give_feedback(coach, lines, []))
+    assert coach.asked == 1
+
+
+def test_harm_is_listed_worst_first_even_when_trust_is_already_gone():
+    async def go():
+        session = make_session()[0]
+        for n, manner in enumerate([Manner("rushed"), Manner("forceful", ("gave_order", "ignored_no")), Manner("patient"), Manner("rushed", ("threatened",)),
+                                    Manner("patient", ("offered_choice", "assumed_reason"))], 1):
+            session.turns.append(Turn(n, f"line {n}", Speech(), manner=manner))
+        return session._hurtful_lines()
+
+    assert [line[:8] for line in asyncio.run(go())] == ['"line 4"', '"line 2"', '"line 1"', '"line 5"']
+
+
+def test_quote_matching_ignores_case_and_punctuation():
+    assert in_text("It's okay, Margaret!", ["well it\u2019s okay margaret take your time"])
+    assert not in_text("okay", ["okay"])
+
+
+# Providers ---------------------------------------------------------------
+
+EMPTY = ModelConfig("", "", "")
+SETTINGS = Settings(EMPTY, EMPTY, EMPTY)
+
+
+def test_visitors_cannot_point_a_public_server_at_any_address():
+    msg = {"provider": "custom", "base_url": "http://169.254.169.254/", "api_key": "x", "model": "m"}
+    with pytest.raises(ValueError):
+        visitor_config(msg, SETTINGS)
+    sneaky = visitor_config({"provider": "openai", "base_url": "http://evil.test", "api_key": "x", "model": "m"}, SETTINGS)
+    assert sneaky.base_url == "https://api.openai.com/v1"
+
+
+def test_keys_never_appear_when_a_config_is_printed():
+    assert "secret" not in repr(ModelConfig("https://x.test", "m", "secret"))
+
+
+def test_json_is_found_inside_other_text():
+    assert parse_json('Sure! ```json\n{"level": "ok"}\n```') == {"level": "ok"}
+    with pytest.raises(ValueError):
+        parse_json("no json here")
+
+
+@pytest.mark.parametrize("slow_call", [0, None])
+def test_a_stalled_answer_is_asked_again(monkeypatch, slow_call):
+    monkeypatch.setattr("app.llm.ASK_AGAIN_AFTER_S", 0.05)
+    llm, calls = LLM(ModelConfig("http://localhost", "m", "k")), []
+
+    async def ask():
+        calls.append(len(calls))
+        if calls[-1] == slow_call:
+            await asyncio.sleep(5)
+        return f"answer {calls[-1]}"
+
+    async def go():
+        async with asyncio.timeout(1):
+            return await llm._first_of_two(ask)
+
+    answer = asyncio.run(go())
+    assert (len(calls), llm.usage.calls) == ((2, 1) if slow_call == 0 else (1, 0))
+    assert answer.startswith("answer")
+
+
+def test_when_both_tries_fail_the_error_is_raised(monkeypatch):
+    monkeypatch.setattr("app.llm.ASK_AGAIN_AFTER_S", 0.01)
+
+    async def ask():
+        await asyncio.sleep(0.05)
+        raise ConnectionError
+
+    with pytest.raises(ConnectionError):
+        asyncio.run(LLM(ModelConfig("http://localhost", "m", "k"))._first_of_two(ask))
+
+
+def test_the_backup_takes_over_when_the_main_provider_stops_working():
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.host)
+        if request.url.host == "main.test":
+            return httpx.Response(401, json={"error": {"message": "account closed"}})
+        message = {"role": "assistant", "content": '{"ok": 1}'}
+        return httpx.Response(200, json={"id": "1", "object": "chat.completion", "created": 1, "model": "b", "choices": [{"index": 0, "finish_reason": "stop", "message": message}]})
+
+    def fake_client(cfg):
+        return AsyncOpenAI(base_url=cfg.base_url, api_key="k", max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    async def go(backup):
+        llm = LLM(ModelConfig("http://main.test", "a", "k", backup=backup))
+        llm.client = fake_client(llm.cfg)
+        return [await llm.ask_json([]) for _ in range(2)], await asyncio.gather(llm.ask_json([]), llm.ask_json([]))
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.llm._client", fake_client)
+        asyncio.run(go(ModelConfig("http://backup.test", "b", "k")))
+        assert asked == ["main.test"] + ["backup.test"] * 4  # it does not go back and fail again
+        with pytest.raises(AuthenticationError):
+            asyncio.run(go(None))
+
+
+def test_settings_a_model_rejects_are_dropped_and_remembered():
+    async def run():
+        llm, calls = LLM(ModelConfig("https://x.test/v1", "m", "k")), []
+
+        async def create(**kwargs):
+            calls.append(kwargs)
+            for bad in ("max_tokens", "temperature"):
+                if bad in kwargs:
+                    request = httpx.Request("POST", "https://x.test")
+                    raise BadRequestError(f"Unsupported parameter: {bad}", response=httpx.Response(400, request=request), body=None)
+            return "done"
+
+        llm.client.chat.completions.create = create
+        assert await llm._create(messages=[], max_tokens=5, temperature=0) == "done"
+        assert calls[-1] == {"model": "m", "messages": [], "max_completion_tokens": 5}
+        await llm._create(messages=[], max_tokens=5, temperature=0)
+        assert len(calls) == 4  # the second request got it right first time
+    asyncio.run(run())
+
+
+def test_a_whole_visit_over_the_websocket():
+    demo = ModelConfig("https://x.test/v1", "m", "k")
+    app = create_app(Settings(demo, demo, demo, max_demo_visits_per_day=1), make_llm=lambda cfg, usage: FakeLLM())
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        def until(kind):
+            while (event := ws.receive_json())["type"] != kind:
+                pass
+            return event
+        ws.send_json({"type": "start", "provider": "demo"})
+        assert until("say")["text"].startswith("Hello?")
+        for line in ("how are you feeling", "please hurry"):
+            ws.send_json({"type": "said", "text": line})
+            until("say"), until("turn_end")
+        ws.send_json({"type": "finish"})
+        feedback = until("feedback")
+        assert feedback["enough"] and len(feedback["journey"]) == 2 and feedback["stats"]["turns"] == 2
+        ws.send_json({"type": "start", "provider": "demo"})
+        assert "used up" in until("start_failed")["text"]
