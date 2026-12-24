@@ -572,7 +572,7 @@ const handlers = {
     document.body.dataset.stage = "shut";
     $("pause-text").textContent = e.text;
     $("pause-resume").hidden = e.level === "urgent";
-    $("pause-resume").textContent = e.level === "check" ? "I'm okay, carry on" : "Go back to Margaret";
+    $("pause-resume").textContent = e.level === "check" ? "I'm okay, carry on" : e.level === "trouble" ? "Try again" : "Go back to Margaret";
     $("pause-stop").textContent = e.level === "check" ? "I'd rather stop" : "Finish here";
     $("pause").showModal();
     voice.say(e.text, "guide", e.turn);
@@ -707,7 +707,10 @@ function showReport(e) {
   actions.append(again);
 
   if (e.distressed) {
-    report.append(el("h1", "Stopping was the right call."),
+    if (e.trouble) report.append(el("h1", "The app had a problem."),
+      el("p", "It wasn't anything you did. There's no feedback on this visit, and nothing you said has been saved.", "summary"),
+      el("p", "Please try again in a few minutes. If anything about the visit upset you, talk to your trainer today."), actions);
+    else report.append(el("h1", "Stopping was the right call."),
       el("p", "Some of these conversations hit close to home. There's no feedback on this visit, and nothing you said has been saved.", "summary"),
       el("p", "Please talk to your trainer today about how it felt. You can come back to Margaret another time, or not at all."), actions);
   } else {

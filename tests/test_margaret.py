@@ -233,7 +233,7 @@ def test_someone_who_stops_gets_support_and_not_a_critique():
         await say(session, "how are you feeling")
         await say(session, "sorry I'm crying")
         await session.finish()
-        assert events[-1] == {"type": "feedback", "distressed": True}
+        assert events[-1] == {"type": "feedback", "distressed": True, "trouble": False}
     asyncio.run(run())
 
 
@@ -243,7 +243,7 @@ def test_the_stop_button_works_at_any_time_without_the_ai():
         llm.broken = True
         session, _, events = make_session(llm)
         await session.stop_here()
-        assert events[-1] == {"type": "feedback", "distressed": True}
+        assert events[-1] == {"type": "feedback", "distressed": True, "trouble": False}
     asyncio.run(run())
 
 
@@ -287,11 +287,14 @@ def test_margaret_never_answers_a_line_that_could_not_be_checked():
         await session.resume()
         await say(session, "Okay, I'm back.")  # still broken, so it pauses again even though they just said they were fine
         assert kinds(events).count("pause") == 2 and "say" not in kinds(events)
+        assert [e["level"] for e in events if e["type"] == "pause"] == ["check", "trouble"]  # the second time, it says what is wrong
         llm.broken = False
         await session.resume()
         events.clear()
         await say(session, "Can I carry on?")
         assert next(e for e in events if e["type"] == "pause")["level"] == "stop"  # the earlier words were checked after all
+        await session.stop_here()
+        assert events[-1] == {"type": "feedback", "distressed": True, "trouble": False}
     asyncio.run(run())
 
 
