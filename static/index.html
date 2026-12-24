@@ -55,10 +55,7 @@
     <div class="intro begin">
       <button class="main" id="knock" type="button">Knock on the door</button>
       <p class="message" id="intro-message" role="alert"></p>
-      <details class="privacy">
-        <summary>Margaret isn't real. What happens to what I say?</summary>
-        <p>She is an AI character. <span id="how-heard">Your browser turns your speech into text, and Chrome and Edge use their own online services to do it.</span> The text goes to <span id="where">an AI provider</span> to write her replies and your feedback. This app doesn't save recordings or conversations. Please don't mention real residents or personal details.</p>
-      </details>
+      <button class="quiet privacy" id="open-privacy" type="button">Margaret isn't real. What happens to what I say?</button>
     </div>
 
     <section class="words" id="visit" aria-label="Conversation">
@@ -84,6 +81,14 @@
   <dialog id="pause" aria-labelledby="pause-text">
     <p id="pause-text"></p>
     <div class="row"><button class="main" id="pause-stop" type="button">Stop here</button><button class="quiet" id="pause-resume" type="button">I'm okay, carry on</button></div>
+  </dialog>
+
+  <dialog id="privacy" aria-labelledby="privacy-title">
+    <form method="dialog">
+      <h2 id="privacy-title">Margaret isn't real</h2>
+      <p>She is an AI character. <span id="how-heard">Your browser turns your speech into text, and Chrome and Edge use their own online services to do it.</span> The text goes to <span id="where">an AI provider</span> to write her replies and your feedback. This app doesn't save recordings or conversations. Please don't mention real residents or personal details.</p>
+      <div class="row end"><button class="main" type="submit">Close</button></div>
+    </form>
   </dialog>
 
   <dialog id="settings" aria-labelledby="settings-title">

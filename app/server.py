@@ -91,7 +91,8 @@ def create_app(settings: Settings | None = None, make_llm=LLM, speech_client=Non
         if cfg.allow_custom_base_url:
             providers.append({"id": "custom", "label": "Another server"})
         host = urlparse(cfg.margaret.base_url).hostname or ""
-        return {"demo": demo_ready, "demo_host": host, "providers": providers, "speech": speech_client is not None}
+        backup = urlparse(cfg.margaret.backup.base_url).hostname if cfg.margaret.backup else ""
+        return {"demo": demo_ready, "demo_host": host, "backup_host": backup, "providers": providers, "speech": speech_client is not None}
 
     @app.get("/")
     def index() -> FileResponse:

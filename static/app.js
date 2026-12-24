@@ -494,7 +494,9 @@ async function loadConfig() {
   const options = config.providers.map((p) => new Option(`${p.label}, with my own key`, p.id));
   if (config.demo) options.unshift(new Option("Demo, no key needed", "demo"));
   $("provider").replaceChildren(...options);
-  $("where").textContent = config.demo ? (config.demo_host.includes("bedrock") ? "Amazon Bedrock" : config.demo_host) : "the AI provider you choose";
+  const named = (host) => (host.includes("bedrock") ? "Amazon Bedrock" : host.includes("groq") ? "Groq" : host);
+  const backup = config.backup_host ? ` (or ${named(config.backup_host)}, if that is down)` : "";
+  $("where").textContent = config.demo ? named(config.demo_host) + backup : "the AI provider you choose";
   if (!config.demo) $("intro-message").textContent = "This copy has no demo key. Add your own key in Settings first.";
   showOwnKey();
 }
@@ -511,6 +513,7 @@ function readProvider() {
   return { provider, api_key: $("api-key").value.trim(), model: $("model").value.trim(), base_url: $("base-url").value.trim() };
 }
 
+$("open-privacy").onclick = () => $("privacy").showModal();
 $("open-settings").onclick = () => { $("settings-note").hidden = document.body.dataset.screen !== "visit"; $("settings").showModal(); };
 $("provider").onchange = () => { showOwnKey(); $("model").value = ""; $("models").replaceChildren(); };
 $("settings").onclose = () => {

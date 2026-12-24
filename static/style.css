@@ -77,9 +77,9 @@ body.speaking .margaret { animation: talk 1.1s ease-in-out infinite alternate; }
 .words.intro p + p { margin-top: 0.8rem; }
 .begin { grid-column: 2; align-self: start; padding: 2.4rem 0 2rem; display: grid; gap: 1rem; justify-items: start; max-width: 38rem; }
 h1 { font-size: clamp(2rem, 4.2vw, 3.3rem); line-height: 1.08; letter-spacing: -0.02em; font-weight: 700; margin-bottom: 1.1rem; }
-.privacy { font-size: 0.89rem; }
+.quiet.privacy { font-size: 0.89rem; font-weight: 500; text-align: left; padding-left: 0; }
+#privacy h2 { margin-bottom: 0.6rem; }
 summary { cursor: pointer; font-weight: 500; }
-.privacy p { margin-top: 0.5rem; }
 .message:empty { display: none; }
 .message { background: var(--paper); padding: 0.6rem 0.9rem; border-left: 4px solid #a3314a; }
 
