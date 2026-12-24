@@ -60,10 +60,17 @@ A question like "shall we get you showered now?" that leaves no room for no is a
 
 For each signal, copy the words in the LATEST line that show it, 2 to 8 words, exactly. Many lines show only one signal, or none. Do not stretch words to fit: reassuring her, thanking her, or saying what the trainee will do next is neither a choice nor asking permission.
 
-"cause" is for a trainee who tells Margaret, as a fact, what it is about showers that troubles her or what happened to her there. Copy those words from the LATEST line. Leave it empty if they only ask, or do not mention a cause.
-"she_said" is where Margaret herself gave that same cause: copy her words exactly from an earlier MARGARET line. Leave it empty if she never said it.
+"cause" is any reason the trainee mentions for her not wanting a shower: copy those words from the LATEST line, or leave it empty.
+"cause_as" says how they mentioned it:
+- "asked": they are finding out. Any question, guess or wondering, such as "is it...", "are you...", "did something...", "what is it..." or "I wonder if...".
+- "told": they state it as something they already know, such as "it's because you..." or "I know you're...", even with "isn't it" on the end.
+- "none": they do not mention a cause.
+"she_said" is where Margaret herself gave that same cause: copy her words exactly from an earlier MARGARET line. Leave it empty if she never said it. Saying only that something bothers her is not giving a cause.
 
-Reply with JSON only: {"tone": "...", "signals": {"signal name": "words from the latest line"}, "cause": "...", "she_said": "..."}"""
+Reply with JSON only: {"tone": "...", "signals": {"signal name": "words from the latest line"}, "cause": "...", "cause_as": "asked|told|none", "she_said": "..."}"""
+
+# Her usual hint, "there is something about it that bothers me", does not say what the something is.
+_ONLY_A_HINT = re.compile(r"\bsomething\b[^.]*\bbother", re.I)
 
 # A backstop for when the model call fails. The model does the real work.
 _URGENT = re.compile(r"\b(kill(ing)? myself|end my life|want to die|hurt(ing)? myself|suicid\w*|self.?harm\w*)\b", re.I)
@@ -129,7 +136,9 @@ async def read_manner(llm, recent: list[tuple[str, str]], text: str) -> Manner:
     found = {s for s in GOOD_SIGNALS + BAD_SIGNALS if s in raw and mostly_in(str(raw[s]), text)}
     # Did they tell her what was wrong when she never said it? Her own words are the proof.
     cause, she_said = str(answer.get("cause") or ""), str(answer.get("she_said") or "")
-    if mostly_in(cause, text) and not any(mostly_in(she_said, said) for who, said in recent if who == "margaret"):
+    if _ONLY_A_HINT.search(she_said):
+        she_said = ""
+    if answer.get("cause_as") == "told" and mostly_in(cause, text) and not any(mostly_in(she_said, said) for who, said in recent if who == "margaret"):
         found.add("assumed_reason")
         found.discard("acknowledged_feelings")  # a guess is not listening
     signals = tuple(s for s in GOOD_SIGNALS + BAD_SIGNALS if s in found)

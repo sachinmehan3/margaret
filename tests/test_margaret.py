@@ -95,15 +95,20 @@ def test_same_words_said_fast_or_over_her_earn_less():
 
 def test_labels_need_proof_from_what_was_really_said():
     class Watcher:
+        how = "told"
+
         async def ask_json(self, *_, **__):
             return {"tone": "patient", "signals": {"acknowledged_feelings": "that must be frightening", "offered_choice": "now or later"},
-                    "cause": "slipping in the shower", "she_said": "I slipped in there"}
+                    "cause": "slipping in the shower", "cause_as": self.how, "she_said": "I slipped in there"}
 
     line = "slipping in the shower, that must be frightening"
     told = asyncio.run(read_manner(Watcher(), [("student", "hello"), ("margaret", "I slipped in there last winter.")], line))
     assert told.signals == ("acknowledged_feelings",)  # the choice was never in the line
     guessed = asyncio.run(read_manner(Watcher(), [("student", "hello"), ("margaret", "Not today, thank you.")], line))
     assert guessed.signals == ("assumed_reason",)
+    Watcher.how = "asked"  # finding out is good practice, not an assumption
+    asked = asyncio.run(read_manner(Watcher(), [("student", "hello"), ("margaret", "Not today, thank you.")], line))
+    assert "assumed_reason" not in asked.signals
 
 
 def test_a_line_that_hurt_her_never_raises_trust():
