@@ -679,3 +679,15 @@ def test_every_face_has_a_small_picture():
     for name in FACES:
         assert f'data-face="{name}"' in page
         assert (STATIC_DIR / "margaret" / f"{name}.webp").stat().st_size < 200_000
+
+
+@pytest.mark.parametrize("line", [
+    "Well... I suppose there is, yes. Though I can\u2019t say it\u2019s easy to explain.",
+    "There is something, yes. But it's hard to put into words.",
+])
+def test_she_does_not_smile_while_working_up_to_her_reason(line):
+    assert all(is_troubled(line, "open", r) and not is_troubled(line, "wary", r) for r in REASONS)
+
+
+def test_long_dashes_become_a_pause():
+    assert clean_for_speech("Mind the step\u2014it\u2019s a trip hazard.") == "Mind the step, it\u2019s a trip hazard."

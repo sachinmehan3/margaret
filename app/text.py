@@ -64,6 +64,7 @@ def clean_for_speech(text: str) -> str:
     text = _STAGE_DIRECTION.sub(" ", text)
     text = _MARKDOWN.sub("", text)
     text = _BULLET.sub("", text)
+    text = re.sub(r"\s*\u2014\s*", ", ", text)  # a long dash is read as a pause, so write it as one
     return " ".join(text.split())
 
 

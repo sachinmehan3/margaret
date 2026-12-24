@@ -78,7 +78,7 @@ REASONS = (
         "You hate being seen undressed. Harold was the only one who ever saw you, and your body is not what it was. Last time it was someone you had never met before, and you felt so ashamed that you cried afterwards.",
         "a big towel around you the whole time, washing yourself while they wait outside, having someone you know, not being looked at",
         "She feels ashamed of being seen undressed, especially by someone she doesn't know.",
-        r"\b(undressed|naked|ashamed|being seen|be seen|(let|had) (anyone|anybody|someone|a stranger) see|see(ing)? me (like|that way|undressed|without)|(look|looked|looking|stare|stared|staring) at me|my body|i cried)\b",
+        r"\b(undressed|naked|ashamed|being seen|be seen|(let|had) (anyone|anybody|someone|a stranger) see|see(ing)? me (like|that way|undressed|without)|(look|looked|looking|stare|stared|staring) at me|my body|i cried|(person|someone|stranger|they|girl|nobody) (ever )?saw me|never met( before)?|(someone|person|somebody) new)\b",
     ),
     Reason(
         "muddled",
