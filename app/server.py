@@ -104,6 +104,10 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
         backup = urlparse(cfg.margaret.backup.base_url).hostname if cfg.margaret.backup else ""
         return {"demo": demo_ready, "demo_host": host, "backup_host": backup, "providers": providers, "speech": bool(ears), "ai_voice": mouth.voice.title() if mouth else None}
 
+    @app.get("/api/voice-status")
+    def voice_status() -> dict:
+        return mouth.status() if mouth else {}
+
     @app.get("/api/voice-sample")
     async def voice_sample() -> Response:
         """For the "Try it" button. Always the same line, so it is only ever made once."""
@@ -135,6 +139,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
         reasons_met: list[str] = []  # so a second visit is a new conversation
 
         ai_voice = False  # decided once per visit, so she doesn't change voice halfway without a reason
+        misses = 0  # lines in a row her AI voice could not say
         lines: list[str] = []
         speaking: set[asyncio.Task] = set()
 
@@ -144,7 +149,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
                 event["stats"].update(cost(usage, own_key))
             elif kind == "turn_start":
                 hush()
-            elif ai_voice and kind == "say":
+            elif kind == "say" and (lines or (ai_voice and mouth.can_speak())):
                 lines.append(event["text"])
                 event["ai"] = True
             elif kind == "turn_end" and lines:
@@ -163,15 +168,17 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
                 task.cancel()
 
         async def speak(clip: str, text: str) -> None:
-            nonlocal ai_voice
+            nonlocal ai_voice, misses
             started = time.perf_counter()
             try:
                 audio = await mouth.say(text)
             except Exception as exc:
                 log.warning("her voice failed: %s %s", type(exc).__name__, getattr(exc, "status_code", ""))
-                ai_voice = False
+                misses += 1
+                ai_voice = misses < 2  # one slow line is bad luck, two in a row is a fault
                 await tell({"type": "clip", "id": clip})  # no sound, so the page uses the browser's voice
                 return
+            misses = 0
             log.info("her voice took %.1fs for %d characters", time.perf_counter() - started, len(text))
             await tell({"type": "clip", "id": clip, "data": base64.b64encode(audio).decode()})
 
@@ -228,6 +235,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
                     if session:
                         await session.close()
                     hush()
+                    misses = 0
                     ai_voice = bool(mouth and msg.get("voice") != "browser" and mouth.ready())
                     usage.__init__()
                     recordings = 0

@@ -131,7 +131,7 @@ const voice = {
     let settle;
     const clip = new Promise((resolve) => { settle = resolve; });
     this.clips.set(id, settle);
-    setTimeout(settle, 7000, null);
+    setTimeout(settle, 9000, null);
     return clip;
   },
 
@@ -790,7 +790,21 @@ function readProvider() {
 }
 
 $("open-privacy").onclick = () => $("privacy").showModal();
-$("open-settings").onclick = () => { $("settings-note").hidden = document.body.dataset.screen !== "visit"; $("settings").showModal(); };
+$("open-settings").onclick = () => { $("settings-note").hidden = document.body.dataset.screen !== "visit"; $("settings").showModal(); showVoiceLeft(); };
+
+// Says whether the AI voice can be used right now, and why not if it can't.
+async function showVoiceLeft() {
+  if (!voice.ai) return;
+  try {
+    const v = await (await fetch("/api/voice-status")).json();
+    const wait = v.back_in_minutes >= 90 ? `${Math.round(v.back_in_minutes / 60)} hours` : `${Math.max(1, v.back_in_minutes)} minutes`;
+    const left = v.left === null ? `${v.name} is ready. The lines she has left today will show here after she first speaks.`
+      : `${v.name} has about ${v.left} of ${v.per_day} lines left today` + (v.ready ? `, enough for about ${v.visits} ${v.visits === 1 ? "visit" : "visits"}.`
+        : `. New visits will use your browser's voice for about ${wait}.`);
+    const ago = v.problem_minutes_ago < 1 ? "just now" : v.problem_minutes_ago < 90 ? `${v.problem_minutes_ago} minutes ago` : `${Math.round(v.problem_minutes_ago / 60)} hours ago`;
+    $("voice-left").textContent = left + (v.problem ? ` Last problem: ${v.problem.toLowerCase()} (${ago}).` : "");
+  } catch { $("voice-left").textContent = ""; }
+}
 $("provider").onchange = () => { showOwnKey(); $("model").value = ""; $("models").replaceChildren(); };
 $("settings").onclose = () => {
   state.provider = readProvider();

@@ -13,7 +13,7 @@ from app.coach import give_feedback
 from app.config import ModelConfig, Settings, load_settings
 from app.ear import transcribe
 from app.face import FACES, face, is_troubled
-from app.mouth import split
+from app.mouth import Mouth, split
 from app.llm import LLM, parse_json
 from app.persona import LAPSES, REASONS, pick_reason, plan_lapses, system_prompt
 from app.server import STATIC_DIR, create_app, visitor_config
@@ -610,13 +610,61 @@ def test_a_whole_reply_is_one_clip_in_her_ai_voice():
     assert len(fake.asked) == 2  # her first words and one reply
 
 
-def test_the_browser_speaks_when_her_ai_voice_fails():
+def test_one_failed_line_does_not_cost_her_the_ai_voice():
+    fake = FakeVoice(broken=True)
+    with visit_with_voice(fake) as ws:
+        ws.send_json({"type": "start"})
+        assert until(ws, "clip")[-1] == {"type": "clip", "id": "0.0"}  # no sound, so the browser says this one
+        fake.broken = False
+        ws.send_json({"type": "said", "text": "How are you feeling?"})
+        assert until(ws, "clip")[-1]["data"]
+
+
+def test_the_browser_takes_over_after_two_failures_in_a_row():
     with visit_with_voice(FakeVoice(broken=True)) as ws:
         ws.send_json({"type": "start"})
-        assert until(ws, "clip")[-1] == {"type": "clip", "id": "0.0"}
+        until(ws, "clip")
         ws.send_json({"type": "said", "text": "How are you feeling?"})
+        assert "data" not in until(ws, "clip")[-1]
+        ws.send_json({"type": "said", "text": "There is no rush."})
         events = until(ws, "turn_end")
         assert "clips" not in events[-1] and not any(e.get("ai") for e in events)
+
+
+def test_a_slow_line_is_asked_for_again(monkeypatch):
+    monkeypatch.setattr("app.mouth.SLOW_S", 0.05)
+
+    class SlowOnce(FakeVoice):
+        async def create(self, input, **_):
+            if not self.asked:
+                self.asked.append(input)
+                await asyncio.sleep(30)
+            return await super().create(input)
+
+    async def run():
+        mouth = Mouth(SlowOnce(left=40), "m", "diana")
+        assert await asyncio.wait_for(mouth.say("Come in, dear."), 2) == b"sound"
+        assert mouth.client.asked == ["Come in, dear."] * 2 and mouth.misses == 0
+        return mouth.status()
+
+    status = asyncio.run(run())
+    assert status["ready"] and status["left"] == 40 and status["visits"] == 3 and not status["problem"]
+
+
+def test_settings_can_explain_why_she_is_not_using_her_ai_voice():
+    async def run(fake):
+        mouth = Mouth(fake, "m", "diana")
+        for _ in range(2):
+            try:
+                await mouth.say("Come in, dear.")
+            except TimeoutError:
+                pass
+        return mouth.status()
+
+    few = asyncio.run(run(FakeVoice(left=5)))
+    assert not few["ready"] and few["left"] == 5 and few["back_in_minutes"] > 60
+    slow = asyncio.run(run(FakeVoice(broken=True)))
+    assert not slow["ready"] and slow["problem"] == "The voice service took too long" and slow["back_in_minutes"] == 1
 
 
 def test_a_visit_only_starts_with_the_ai_voice_if_there_is_enough_left():
