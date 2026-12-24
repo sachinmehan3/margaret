@@ -9,6 +9,7 @@ Margaret isn't real, and no real student or resident data was used to build or t
 ## What happens in a visit
 
 - **Her door shows how much she trusts you.** It opens when you are patient and nearly shuts when you push.
+- **Her words appear as she says them.** The voice service doesn't give word timings, so the page works them out from the pauses in the sound. On 3 new lines (47 words), each word appeared within 0.1 seconds of being spoken on average, and 0.32 at worst. If she is interrupted, only the words the student heard stay on the page and in her memory.
 - **Her face changes too.** She can look wary, annoyed, warm, sad or unsure. Simple rules pick the picture from her trust, her memory lapses and her own words, so it needs no extra AI call. The pictures were made with Gemini and show no real person.
 - **She has a private reason for refusing.** There are four, one is picked for each visit, and she only shares it with someone she trusts. A returning student has to listen again.
 - **She can still say no.** Respecting that is a good outcome. The feedback never treats a shower as winning.

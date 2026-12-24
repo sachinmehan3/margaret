@@ -85,6 +85,9 @@ summary { cursor: pointer; font-weight: 500; }
 .you { color: #3d575d; margin-bottom: 1rem; }
 .you:empty { display: none; }
 .line { font-size: clamp(1.6rem, 3.2vw, 2.6rem); line-height: 1.22; letter-spacing: -0.01em; font-weight: 500; min-height: 2.5em; }
+/* Her words appear as she says them. */
+.word { opacity: 0; transition: opacity 0.18s; }
+.word.said { opacity: 1; }
 .long .you { font-size: 0.94rem; line-height: 1.4; margin-bottom: 0.7rem; }
 .long .line { font-size: clamp(1.25rem, 2.1vw, 1.7rem); line-height: 1.3; }
 .status { min-height: 1.5em; margin-top: 0.8rem; color: #3d575d; }

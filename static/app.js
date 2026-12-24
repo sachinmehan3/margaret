@@ -15,11 +15,76 @@ const state = {
   turn: 0,
   typing: false,
   mood: { trust: 35, stage: "wary", face: "wary" },
+  unspoken: [], // words of her reply that are waiting for the AI voice
   releasedAt: null, // when the student stopped talking
   waits: [], // from the student stopping to Margaret's voice starting
 };
 
 // ---------------------------------------------------------------- speaking
+
+// How many letters of the text Margaret has said at each 20 ms of a clip. The voice service doesn't
+// say when each word comes, so this works it out from the sound: her longest pauses are the ends of
+// her sentences, and within a sentence only the moments with sound count.
+const PAUSE_WEIGHT = 0.3;
+function lettersSaid(samples, rate, text) {
+  const step = Math.round(rate / 50), loudness = [];
+  for (let from = 0; from + step <= samples.length; from += step) {
+    let sum = 0;
+    for (let i = from; i < from + step; i++) sum += samples[i] * samples[i];
+    loudness.push(Math.sqrt(sum / step));
+  }
+  const quiet = loudness.reduce((a, b) => Math.max(a, b), 0) * 0.06, spoken = loudness.map((l) => l > quiet);
+  for (let i = 0; i < spoken.length; i++) { // a click shorter than any word is not speech
+    if (!spoken[i]) continue;
+    const from = i;
+    while (spoken[i]) i++;
+    if (i - from <= 3) spoken.fill(false, from, i);
+  }
+  const first = spoken.indexOf(true), last = spoken.lastIndexOf(true);
+
+  const pauses = [];
+  for (let i = first; i < last; i++) {
+    if (spoken[i]) continue;
+    const from = i;
+    while (!spoken[i]) i++;
+    if (i - from >= 7) pauses.push({ from, length: i - from });
+  }
+  let sentences = text.match(/[^.!?\u2026]*[.!?\u2026]+\S*\s*|[^.!?\u2026]+$/g) ?? [text];
+  if (pauses.length < sentences.length - 1) sentences = [text]; // she ran some together
+
+  // Choose the pauses that split the sound like the sentences split the text, preferring long ones,
+  // because she can also stop at a comma.
+  const soFar = [0];
+  for (const s of spoken) soFar.push(soFar.at(-1) + s);
+  const longest = pauses.sort((a, b) => b.length - a.length).slice(0, 9), options = [...longest].sort((a, b) => a.from - b.from);
+  const lengths = sentences.map((s) => s.trim().length), letters = lengths.reduce((a, b) => a + b, 0);
+  let ends = [], best = Infinity;
+  const choose = (n, from, at, cost, picked) => {
+    if (cost >= best) return;
+    const misfit = (to) => Math.abs((soFar[to] - soFar[at]) / (soFar.at(-1) || 1) - lengths[n] / letters);
+    if (n === sentences.length - 1) {
+      const total = cost + misfit(spoken.length);
+      if (total < best) { best = total; ends = picked; }
+      return;
+    }
+    for (let i = from; i < options.length; i++) {
+      choose(n + 1, i + 1, options[i].from, cost + misfit(options[i].from) + PAUSE_WEIGHT * (1 - options[i].length / longest[0].length), [...picked, options[i].from]);
+    }
+  };
+  choose(0, 0, 0, 0, []);
+  if (!ends.length) sentences = [text];
+
+  const reached = [];
+  let before = 0, start = 0;
+  sentences.forEach((sentence, n) => {
+    const end = ends[n] ?? spoken.length, total = spoken.slice(start, end).filter(Boolean).length || 1;
+    // Half a letter short of the next word until she makes a sound, so it isn't written early.
+    for (let i = start, heard = 0; i < end; i++) { heard += spoken[i]; reached.push(before - 0.5 + (heard && 0.5 + sentence.length * (heard - 1) / total)); }
+    before += sentence.length;
+    start = end;
+  });
+  return reached;
+}
 
 const voice = {
   queue: [],
@@ -30,6 +95,7 @@ const voice = {
   playing: null, // the AI clip being heard now
   sound: null,
   heard: "", // what the student has actually heard of this reply
+  pen: null, // the timer that writes her words as she says them
   margaret: null,
 
   load() {
@@ -53,9 +119,10 @@ const voice = {
     try { this.sound ??= new AudioContext(); this.sound.resume(); } catch { /* the browser's voice still works */ }
   },
 
-  say(text, who, turn, clip = null) {
-    if (!synth && !clip) { this.heard += ` ${text}`; return; }
-    this.queue.push({ text, who, turn, clip, before: "", began: false });
+  // words: the hidden words on the page that belong to this text, shown one by one as she speaks.
+  say(text, who, turn, clip = null, words = []) {
+    if (!synth && !clip) { this.heard += ` ${text}`; this.show(words); return; }
+    this.queue.push({ text, who, turn, clip, words, before: "", began: false });
     if (!this.current) this.next();
   },
 
@@ -89,6 +156,23 @@ const voice = {
     else this.readAloud(item);
   },
 
+  show(words) {
+    for (const word of words) word.classList.add("said");
+    if (words.length) status("");
+  },
+
+  // reached() says how many letters of the line she has got to.
+  writeAlong(item, reached) {
+    clearInterval(this.pen);
+    if (!item.words.length) return;
+    const starts = [];
+    let letters = 0;
+    for (const word of item.words) { starts.push(letters); letters += word.textContent.length + 1; }
+    const write = () => { const at = reached(); this.show(item.words.filter((_, i) => starts[i] <= at)); };
+    write();
+    this.pen = setInterval(write, 40);
+  },
+
   begin(item) {
     item.began = true;
     document.body.classList.toggle("speaking", item.who === "margaret");
@@ -101,6 +185,8 @@ const voice = {
   finish(item) {
     if (this.current !== item) return; // cancelled
     this.playing = null;
+    clearInterval(this.pen);
+    this.show(item.words);
     this.heard = `${item.before} ${item.text}`;
     this.next();
   },
@@ -110,20 +196,30 @@ const voice = {
     source.buffer = clip;
     source.connect(this.sound.destination);
     source.onended = () => this.finish(item);
-    this.playing = { source, from: this.sound.currentTime, seconds: clip.duration };
+    this.playing = { source };
+    const said = lettersSaid(clip.getChannelData(0), clip.sampleRate, item.text), from = this.sound.currentTime;
     source.start();
     this.begin(item);
+    this.writeAlong(item, () => said[Math.floor((this.sound.currentTime - from) * 50)] ?? Infinity);
   },
 
   readAloud(item) {
     if (!synth) { this.begin(item); this.finish(item); return; }
+    // If the browser's voice never starts, her words must still appear.
+    setTimeout(() => { if (this.current === item && !item.began && item.who === "margaret") this.show([...$("line").querySelectorAll(".word")]); }, 4000);
     const speech = new SpeechSynthesisUtterance(item.text);
     const chosen = item.who === "margaret" ? this.margaret : this.guide;
     if (chosen) { speech.voice = chosen; speech.lang = chosen.lang; }
     speech.rate = item.who === "margaret" ? { closed: 1.08, wary: 1, open: 0.95 }[state.mood.stage] ?? 1 : 1;
     speech.pitch = item.who === "margaret" ? 0.92 : 1;
-    speech.onstart = () => { if (this.current === item) this.begin(item); };
-    speech.onboundary = (e) => { if (this.current === item) this.heard = `${item.before} ${item.text.slice(0, e.charIndex)}`; };
+    let letter = null; // most voices report each word as they reach it. For the rest, go by the clock
+    speech.onstart = () => {
+      if (this.current !== item) return;
+      const from = performance.now();
+      this.begin(item);
+      this.writeAlong(item, () => letter ?? (performance.now() - from) / 1000 * 14 * speech.rate);
+    };
+    speech.onboundary = (e) => { letter = e.charIndex; };
     speech.onend = speech.onerror = () => this.finish(item);
     synth.speak(speech);
   },
@@ -131,14 +227,19 @@ const voice = {
   // Stops at once. Returns true if Margaret was cut off, which she can't be before she has started.
   stop() {
     const item = this.current, wasTalking = item?.who === "margaret" && item.began;
+    clearInterval(this.pen);
+    if (wasTalking) {
+      // The words on the page are the ones they heard. The rest stay unwritten.
+      this.heard = [item.before, ...item.words.filter((w) => w.classList.contains("said")).map((w) => w.textContent)].join(" ");
+    } else {
+      // Cut off before she made a sound. The server counts the reply as given, so show it.
+      for (const waiting of [item, ...this.queue]) if (waiting?.who === "margaret") this.show(waiting.words);
+    }
     this.queue = [];
     this.current = null;
     this.clips.clear();
     if (this.playing) {
-      // Work out which words they heard from how far the clip got.
-      const { source, from, seconds } = this.playing;
-      const part = item.text.slice(0, Math.round(item.text.length * Math.min(1, (this.sound.currentTime - from) / seconds)));
-      this.heard = `${item.before} ${part.length < item.text.length ? part.slice(0, Math.max(0, part.lastIndexOf(" "))) : part}`;
+      const { source } = this.playing;
       this.playing = null;
       source.stop();
     }
@@ -437,17 +538,18 @@ async function showFace(face) {
 const handlers = {
   mood: showMood,
   face(e) { state.mood.face = e.face; }, // shown when her reply is ready, so her face changes once per reply
-  turn_start(e) { state.turn = e.turn; voice.heard = ""; },
+  turn_start(e) { state.turn = e.turn; state.unspoken = []; voice.heard = ""; },
   say(e) {
-    status("");
-    const line = $("line");
-    line.textContent = `${line.textContent} ${e.text}`.trim();
+    // Every word takes its place at once but stays hidden until she says it, so nothing jumps about.
+    const words = e.text.split(" ").map((text) => Object.assign(document.createElement("span"), { className: "word", textContent: text }));
+    for (const word of words) $("line").append($("line").firstChild ? " " : "", word);
     fitWords();
-    if (!e.ai) voice.say(e.text, e.voice, e.turn); // an AI clip follows when the reply is complete
+    if (e.ai) state.unspoken.push(...words); // an AI clip follows when the reply is complete
+    else voice.say(e.text, e.voice, e.turn, null, words);
   },
   turn_end(e) {
     showFace(state.mood.face);
-    for (const clip of e.clips ?? []) voice.say(clip.text, "margaret", e.turn, voice.expect(clip.id));
+    for (const clip of e.clips ?? []) voice.say(clip.text, "margaret", e.turn, voice.expect(clip.id), state.unspoken.splice(0, clip.text.split(" ").length));
   },
   clip(e) { voice.arrived(e.id, e.data); },
   heard(e) {
@@ -525,6 +627,7 @@ async function knock() {
     Object.assign(state, { turn: 0, releasedAt: null, waits: [] });
     voice.heard = "";
     for (const id of ["you", "line", "status"]) $(id).textContent = "";
+    state.unspoken = [];
     $("finish").disabled = $("talk").disabled = false;
     showScreen("visit");
     status("You knock and wait.");
