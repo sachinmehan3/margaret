@@ -19,11 +19,12 @@ from .text import ThinkTagSplitter
 
 log = logging.getLogger("margaret.llm")
 
-_THINKS_FIRST = re.compile(r"gpt-oss|gpt-5|(^|/)o\d")
+_THINKS_FIRST = re.compile(r"gpt-oss|gpt-5|gemini-(2\.5|[3-9])|(^|/)o\d")
 
 # Most answers start within a second. Now and then one stalls for ten, so after this
 # long the same question is asked again and whichever answer comes first is used.
 ASK_AGAIN_AFTER_S = 2.5
+ASK_BACKUP_AFTER_S = 4.0  # a provider that stalls twice is probably having a bad moment
 
 
 @lru_cache(maxsize=1)
@@ -73,7 +74,7 @@ def make_client(cfg: ModelConfig) -> AsyncOpenAI:
         api_key=cfg.api_key or "not-needed",
         default_headers=headers,
         timeout=30,
-        max_retries=1,
+        max_retries=0 if cfg.backup else 1,  # with a backup, moving on beats waiting for a limit to pass
         http_client=DefaultAsyncHttpxClient(verify=_tls()),
     )
 
@@ -84,13 +85,14 @@ class LLM:
         self.usage = usage or Usage()
         self._dropped: set[str] = set()  # settings this model turned out not to accept
         self.client = make_client(cfg)
+        self._second: LLM | None = None
 
     def _use_backup(self) -> bool:
         """Switch to the second provider for the rest of the visit. False if there isn't one."""
         if not self.cfg.backup:
             return False
         log.warning("main provider failed, switching to the backup")
-        self.cfg, self._dropped = self.cfg.backup, set()
+        self.cfg, self._dropped, self._second = self.cfg.backup, set(), None
         self.client = make_client(self.cfg)
         return True
 
@@ -98,7 +100,7 @@ class LLM:
         out = dict(kwargs)
         if _THINKS_FIRST.search(self.cfg.model):
             # Hidden thinking counts towards the length limit, so keep it short and leave room for it.
-            out["reasoning_effort"] = "low"
+            out["reasoning_effort"] = "minimal" if "gemini" in self.cfg.model and "minimal" not in self._dropped else "low"
             out["max_tokens"] = out.get("max_tokens", 0) + 600
         for name in self._dropped:
             value = out.pop(name, None)
@@ -108,12 +110,13 @@ class LLM:
 
     async def _create(self, **kwargs):
         """Providers disagree on optional settings, so drop the one they reject and retry."""
+        asked_again = False
         while True:
             cfg = self.cfg
             try:
                 return await self.client.chat.completions.create(model=self.cfg.model, **self._adapt(kwargs))
             except BadRequestError as exc:
-                message = str(exc).lower()
+                message = str(exc).lower().replace("thinking", "reasoning_effort")
                 rejected = next(
                     (n for n in ("max_tokens", "temperature", "stream_options", "reasoning_effort")
                      if n in message and n not in self._dropped),
@@ -121,34 +124,46 @@ class LLM:
                 )
                 if rejected is None:
                     raise
+                if rejected == "reasoning_effort" and "gemini" in cfg.model and "minimal" not in self._dropped:
+                    rejected = "minimal"  # some Gemini models only go down to "low"
                 self._dropped.add(rejected)
             except (APIStatusError, APIConnectionError) as exc:
                 # Key expired, account closed, limit reached or server down.
                 # Two calls can fail together, so only the first one switches.
-                log.warning("%s failed: %s %s", cfg.model, type(exc).__name__, getattr(exc, "status_code", ""))
+                status = getattr(exc, "status_code", None)
+                log.warning("%s failed: %s %s", cfg.model, type(exc).__name__, status or "")
+                if cfg.backup and not asked_again and (status is None or status >= 500):
+                    asked_again = True  # one hiccup is no reason to change AI for the whole visit
+                    continue
                 if cfg is self.cfg and not self._use_backup():
                     raise
 
-    async def _first_of_two(self, ask: Callable[[], Awaitable]):
-        """Start a call, and a second one if the first is slow. Return whichever succeeds first."""
-        tasks = [asyncio.ensure_future(ask())]
-        winner = None
+    async def _first_answer(self, ask: Callable[[LLM], Awaitable]):
+        """Ask, ask again if that is slow, then ask the backup as well. Return whichever answers first."""
+        tasks, winner = [asyncio.ensure_future(ask(self))], None
+        later = [(ASK_AGAIN_AFTER_S, lambda: ask(self))]
+        if self.cfg.backup:
+            later.append((ASK_BACKUP_AFTER_S - ASK_AGAIN_AFTER_S, lambda: self._spare()._first_answer(ask)))
         try:
-            done, _ = await asyncio.wait(tasks, timeout=ASK_AGAIN_AFTER_S)
-            if not done:
-                self.usage.add(None)
-                tasks.append(asyncio.ensure_future(ask()))
-            waiting = set(tasks)
-            while waiting:
-                done, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
-                winner = next((t for t in done if t.exception() is None), None)
+            while waiting := [t for t in tasks if not t.done()]:
+                await asyncio.wait(waiting, timeout=later[0][0] if later else None, return_when=asyncio.FIRST_COMPLETED)
+                winner = next((t for t in tasks if t.done() and t.exception() is None), None)
                 if winner:
                     return winner.result()
-            return tasks[0].result()  # both failed, so raise the first error
+                if later and not any(t.done() for t in waiting):
+                    self.usage.add(None)
+                    tasks.append(asyncio.ensure_future(later.pop(0)[1]()))
+            return tasks[0].result()  # all failed, so raise the first error
         finally:
             for task in tasks:
                 if task is not winner:
                     task.cancel()
+
+    def _spare(self) -> LLM:
+        """The backup, ready to be asked alongside this provider. If it is already in use, that is this one."""
+        if self.cfg.backup and self._second is None:
+            self._second = LLM(self.cfg.backup, self.usage)
+        return self._second or self
 
     async def _open_stream(self, **kwargs):
         """Open a stream and wait for its first event, which is where the stalls happen."""
@@ -161,8 +176,8 @@ class LLM:
 
     async def stream(self, messages: list[dict], max_tokens: int = 200, temperature: float = 0.8) -> AsyncIterator[str]:
         """Yield the visible reply as it is written. Hidden reasoning is thrown away."""
-        response, first = await self._first_of_two(
-            lambda: self._open_stream(messages=messages, max_tokens=max_tokens, temperature=temperature)
+        response, first = await self._first_answer(
+            lambda llm: llm._open_stream(messages=messages, max_tokens=max_tokens, temperature=temperature)
         )
 
         async def events():
@@ -193,8 +208,8 @@ class LLM:
         """Ask for a JSON object. Retries once if the reply cannot be read."""
         async with asyncio.timeout(timeout_s):
             for attempt in range(attempts):
-                response = await self._first_of_two(
-                    lambda: self._create(messages=messages, max_tokens=max_tokens, temperature=0)
+                response = await self._first_answer(
+                    lambda llm: llm._create(messages=messages, max_tokens=max_tokens, temperature=0)
                 )
                 self.usage.add(response.usage)
                 try:

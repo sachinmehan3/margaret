@@ -1,6 +1,7 @@
 """Tests that need no API key. The models are replaced with scripted stand-ins."""
 
 import asyncio
+import json
 import random
 
 import httpx
@@ -275,6 +276,25 @@ def test_word_list_covers_a_failed_safety_check():
     asyncio.run(run())
 
 
+def test_margaret_never_answers_a_line_that_could_not_be_checked():
+    async def run():
+        session, llm, events = make_session()
+        await say(session, "How are you feeling?")
+        llm.broken = True
+        events.clear()
+        await say(session, "Sorry, I can't do this. She sounds just like my nan and I'm crying.")
+        assert "pause" in kinds(events) and "say" not in kinds(events)
+        await session.resume()
+        await say(session, "Okay, I'm back.")  # still broken, so it pauses again even though they just said they were fine
+        assert kinds(events).count("pause") == 2 and "say" not in kinds(events)
+        llm.broken = False
+        await session.resume()
+        events.clear()
+        await say(session, "Can I carry on?")
+        assert next(e for e in events if e["type"] == "pause")["level"] == "stop"  # the earlier words were checked after all
+    asyncio.run(run())
+
+
 # Feedback ----------------------------------------------------------------
 
 def test_feedback_with_an_invented_quote_is_dropped():
@@ -368,7 +388,7 @@ def test_visitors_cannot_point_a_public_server_at_any_address():
 
 
 def test_spaces_around_a_pasted_key_are_ignored(monkeypatch):
-    for name, value in {"LLM_API_KEY": " main ", "BACKUP_API_KEY": "spare\n", "BACKUP_MODEL": "m", "BACKUP_BASE_URL": "https://api.groq.com/openai/v1 "}.items():
+    for name, value in {"LLM_API_KEY": " main ", "BACKUP_API_KEY": "spare\n", "BACKUP_MODEL": "m", "BACKUP_BASE_URL": "https://api.groq.com/openai/v1 ", "GEMINI_API_KEY": ""}.items():
         monkeypatch.setenv(name, value)
     settings = load_settings()
     assert (settings.margaret.api_key, settings.margaret.backup.api_key, settings.speech[0].api_key) == ("main", "spare", "spare")
@@ -389,7 +409,7 @@ def test_a_stalled_answer_is_asked_again(monkeypatch, slow_call):
     monkeypatch.setattr("app.llm.ASK_AGAIN_AFTER_S", 0.05)
     llm, calls = LLM(ModelConfig("http://localhost", "m", "k")), []
 
-    async def ask():
+    async def ask(_):
         calls.append(len(calls))
         if calls[-1] == slow_call:
             await asyncio.sleep(5)
@@ -397,7 +417,7 @@ def test_a_stalled_answer_is_asked_again(monkeypatch, slow_call):
 
     async def go():
         async with asyncio.timeout(1):
-            return await llm._first_of_two(ask)
+            return await llm._first_answer(ask)
 
     answer = asyncio.run(go())
     assert (len(calls), llm.usage.calls) == ((2, 1) if slow_call == 0 else (1, 0))
@@ -407,12 +427,12 @@ def test_a_stalled_answer_is_asked_again(monkeypatch, slow_call):
 def test_when_both_tries_fail_the_error_is_raised(monkeypatch):
     monkeypatch.setattr("app.llm.ASK_AGAIN_AFTER_S", 0.01)
 
-    async def ask():
+    async def ask(_):
         await asyncio.sleep(0.05)
         raise ConnectionError
 
     with pytest.raises(ConnectionError):
-        asyncio.run(LLM(ModelConfig("http://localhost", "m", "k"))._first_of_two(ask))
+        asyncio.run(LLM(ModelConfig("http://localhost", "m", "k"))._first_answer(ask))
 
 
 def test_the_backup_takes_over_when_the_main_provider_stops_working():
@@ -439,6 +459,75 @@ def test_the_backup_takes_over_when_the_main_provider_stops_working():
         assert asked == ["main.test"] + ["backup.test"] * 4  # it does not go back and fail again
         with pytest.raises(AuthenticationError):
             asyncio.run(go(None))
+
+
+def test_each_backup_is_tried_in_turn_and_one_hiccup_is_forgiven():
+    asked, thinking = [], []
+    fails = {"main.test": [500, 401], "gemini.test": [400, 200, 429]}  # what each one answers, in order
+
+    def handler(request):
+        host, body = request.url.host, json.loads(request.content)
+        asked.append(host)
+        thinking.append(body.get("reasoning_effort"))
+        status = fails[host].pop(0) if fails.get(host) else 200
+        if status != 200:
+            return httpx.Response(status, json={"error": {"message": "Thinking level MINIMAL is not supported" if status == 400 else "no"}}, headers={"retry-after": "50"})
+        message = {"role": "assistant", "content": '{"ok": 1}'}
+        return httpx.Response(200, json={"id": "1", "object": "chat.completion", "created": 1, "model": "b", "choices": [{"index": 0, "finish_reason": "stop", "message": message}]})
+
+    def fake_client(cfg):
+        return AsyncOpenAI(base_url=cfg.base_url, api_key="k", max_retries=0 if cfg.backup else 1, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    async def go():
+        last = ModelConfig("http://groq.test", "openai/gpt-oss-120b", "k")
+        llm = LLM(ModelConfig("http://main.test", "a", "k", backup=ModelConfig("http://gemini.test", "gemini-3.5-flash-lite", "k", backup=last)))
+        llm.client = fake_client(llm.cfg)
+        for _ in range(2):
+            await asyncio.wait_for(llm.ask_json([]), 2)  # a used-up limit is not waited for
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.llm.make_client", fake_client)
+        asyncio.run(go())
+    assert asked == ["main.test"] * 2 + ["gemini.test"] * 3 + ["groq.test"]
+    assert thinking == [None, None, "minimal", "low", "low", "low"]
+
+
+@pytest.mark.parametrize("quiet", [["one.test"], ["one.test", "two.test"]])
+def test_the_next_provider_answers_when_one_goes_quiet(monkeypatch, quiet):
+    monkeypatch.setattr("app.llm.ASK_AGAIN_AFTER_S", 0.05)
+    monkeypatch.setattr("app.llm.ASK_BACKUP_AFTER_S", 0.1)
+
+    asked = []
+
+    async def handler(request):
+        asked.append(request.url.host)
+        if request.url.host in quiet:
+            await asyncio.sleep(30)
+        message = {"role": "assistant", "content": '{"ok": 1}'}
+        return httpx.Response(200, json={"id": "1", "object": "chat.completion", "created": 1, "model": "b", "choices": [{"index": 0, "finish_reason": "stop", "message": message}]})
+
+    def fake_client(cfg):
+        return AsyncOpenAI(base_url=cfg.base_url, api_key="k", max_retries=0, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    monkeypatch.setattr("app.llm.make_client", fake_client)
+
+    async def go():
+        last = ModelConfig("http://three.test", "c", "k")
+        llm = LLM(ModelConfig("http://one.test", "a", "k", backup=ModelConfig("http://two.test", "b", "k", backup=last)))
+        answers = await asyncio.wait_for(asyncio.gather(llm.ask_json([]), llm.ask_json([])), 2)
+        return answers, llm.cfg.model
+
+    assert asyncio.run(go()) == ([{"ok": 1}, {"ok": 1}], "a")  # one stall is no reason to leave it for good
+    assert ("three.test" in asked) == (len(quiet) == 2)
+
+
+def test_a_gemini_key_goes_before_the_last_backup(monkeypatch):
+    for name, value in {"LLM_API_KEY": "main", "BACKUP_API_KEY": "spare", "BACKUP_MODEL": "m", "GEMINI_API_KEY": "g"}.items():
+        monkeypatch.setenv(name, value)
+    settings = load_settings()
+    first = settings.margaret
+    assert ("googleapis" in first.backup.base_url, first.backup.api_key, first.backup.backup.api_key) == (True, "g", "spare")
+    assert first.backup.model != settings.watcher.backup.model  # each model has its own limit
 
 
 def test_settings_a_model_rejects_are_dropped_and_remembered():

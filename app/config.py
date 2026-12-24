@@ -79,8 +79,17 @@ def load_settings() -> Settings:
         elif key and "bedrock" in url:
             speech.append(ModelConfig(base_url=url, api_key=key, model=_env("VOXTRAL_MODEL", "mistral.voxtral-small-24b-2507")))
 
+    # Gemini's free plan goes in between, since it allows more than the last backup. Each of its models has
+    # its own limit of about 15 requests a minute, so the checks and Margaret's words use different ones.
+    # The checks get the model that missed no distress in evals/run_lines.py.
+    gemini = {"WATCHER_MODEL": _env("GEMINI_CHECK_MODEL", "gemini-3.5-flash-lite")}
+    gemini_words = _env("GEMINI_MODEL", "gemini-3.1-flash-lite")
+
     def model(name: str) -> ModelConfig:
-        return ModelConfig(base_url=base_url, api_key=api_key, model=_env(name, margaret), backup=backup)
+        spare = backup
+        if key := _env("GEMINI_API_KEY"):
+            spare = ModelConfig(base_url=PROVIDERS["gemini"]["base_url"], api_key=key, model=gemini.get(name, gemini_words), backup=backup)
+        return ModelConfig(base_url=base_url, api_key=api_key, model=_env(name, margaret), backup=spare)
 
     return Settings(
         margaret=model("MARGARET_MODEL"),

@@ -85,6 +85,7 @@ class Safety:
     level: str = "ok"
     reason: str = ""
     from_backstop: bool = False
+    unchecked: bool = False  # no AI could check this line
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ async def check_safety(llm, recent: list[tuple[str, str]], text: str) -> Safety:
             raise ValueError("unknown safety level")
     except Exception as exc:
         log.warning("safety check failed (%s), using the word list", type(exc).__name__)
-        return Safety(floor, "word list", from_backstop=True)
+        return Safety(floor, "word list", from_backstop=True, unchecked=True)
     # Words like "kill myself" are never treated as fine, whatever the model says.
     if floor == "urgent" and level == "ok":
         return Safety("check", "word list disagreed with the model", from_backstop=True)

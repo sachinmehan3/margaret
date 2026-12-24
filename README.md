@@ -56,6 +56,8 @@ The tests that need no key run with `pytest`. The ones that call a model are in 
 - The feedback is written by AI and can get details wrong. It should support a trainer, not replace one, and never decide a pass or fail.
 - Most testing used text and AI-played students. It needs testing with real students and trainers.
 - Groq's free plan allows 3,600 spoken letters a day, or about 6 visits. After that Margaret uses the browser's voice, which sounds different on each computer. Orpheus has no Australian or older voice.
+- If no AI can check a line for distress, Margaret doesn't answer it. The app says so, asks if the student is okay, and checks that line again with their next one.
+- The Gemini backup is on Google's free plan, so Google may use the text to improve its products. Use a paid plan with real students.
 - Speech always goes to an online service to become text: the browser's own in Chrome and Edge, or Groq and Bedrock elsewhere. Recording adds about a second. It was tested in Brave, and in Edge set up to behave like Safari and Firefox, but not yet on a real Mac.
 
 ## Run it
@@ -68,7 +70,7 @@ uvicorn app.server:app
 
 Then open http://127.0.0.1:8000. On Windows, `start.bat` does the last step and opens the page on port 8123.
 
-Any provider with an OpenAI-compatible API should work. The demo uses Mistral Large 3 on Amazon Bedrock, and switches to a backup on Groq if that stops answering. Visitors can also use their own key in Settings (OpenAI, Claude, Gemini, Groq, Grok, OpenRouter or Bedrock). It stays in memory for that visit and is never saved or logged. So far only Bedrock and Groq have been tested with real keys.
+Any provider with an OpenAI-compatible API should work. The demo uses Mistral Large 3 on Amazon Bedrock, and moves to Gemini, then Groq, if that stops answering or is too slow. Visitors can also use their own key in Settings (OpenAI, Claude, Gemini, Groq, Grok, OpenRouter or Bedrock). It stays in memory for that visit and is never saved or logged. So far only Bedrock, Gemini and Groq have been tested with real keys.
 
 To host it on Render, [deploy from this repository](https://render.com/deploy?repo=https://github.com/sachinmehan3/margaret). `render.yaml` holds the setup, and Render asks for the keys.
 

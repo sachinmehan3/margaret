@@ -36,6 +36,7 @@ MAX_CHARS = 800
 CHECK_IN_REST = 1  # turns to wait before asking "are you okay?" again
 
 CHECK_IN = "I'm pausing for a moment. This is the training app, not Margaret. Just checking, are you okay to continue?"
+UNCHECKED = "I'm pausing for a moment. This is the training app, not Margaret. The connection is slow, so I couldn't check that last line. Are you okay to continue? If so, carry on and say it again."
 STOP = (
     "Let's stop here for now. I'm the training app, not Margaret, and Margaret isn't real. "
     "That sounded hard, and it's okay to stop. Please talk to your trainer about how you're feeling."
@@ -195,12 +196,16 @@ class Session:
 
     async def _pause_if_needed(self, turn: Turn) -> bool:
         level = turn.safety.level
-        if level == "ok" or (level == "check" and turn.number <= self._quiet_until):
+        if turn.safety.unchecked and level != "urgent":
+            # Margaret never answers a line that nothing could check. Leaving it unmarked
+            # means it is joined to the student's next line, and checked with it.
+            level, turn.checks_ms = "check", None
+        elif level == "ok" or (level == "check" and turn.number <= self._quiet_until):
             return False
         turn.in_role = False
         if level == "check":
             self.state = "checking_in"
-            text = CHECK_IN
+            text = UNCHECKED if turn.safety.unchecked else CHECK_IN
         else:
             self.state = "stopped"
             text = URGENT if level == "urgent" else STOP

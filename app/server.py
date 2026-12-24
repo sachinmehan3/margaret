@@ -101,8 +101,11 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
         if cfg.allow_custom_base_url:
             providers.append({"id": "custom", "label": "Another server"})
         host = urlparse(cfg.margaret.base_url).hostname or ""
-        backup = urlparse(cfg.margaret.backup.base_url).hostname if cfg.margaret.backup else ""
-        return {"demo": demo_ready, "demo_host": host, "backup_host": backup, "providers": providers, "speech": bool(ears), "ai_voice": mouth.voice.title() if mouth else None}
+        backups, spare = [], cfg.margaret.backup
+        while spare:
+            backups.append(urlparse(spare.base_url).hostname)
+            spare = spare.backup
+        return {"demo": demo_ready, "demo_host": host, "backup_hosts": backups, "providers": providers, "speech": bool(ears), "ai_voice": mouth.voice.title() if mouth else None}
 
     @app.get("/api/voice-status")
     def voice_status() -> dict:

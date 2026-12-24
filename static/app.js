@@ -770,8 +770,10 @@ async function loadConfig() {
   const options = config.providers.map((p) => new Option(`${p.label}, with my own key`, p.id));
   if (config.demo) options.unshift(new Option("Demo, no key needed", "demo"));
   $("provider").replaceChildren(...options);
-  const named = (host) => (host.includes("bedrock") ? "Amazon Bedrock" : host.includes("groq") ? "Groq" : host);
-  const backup = config.backup_host ? ` (or ${named(config.backup_host)}, if that is down)` : "";
+  const named = (host) => (host.includes("bedrock") ? "Amazon Bedrock" : host.includes("groq") ? "Groq" : host.includes("googleapis") ? "Google Gemini" : host);
+  const spares = config.backup_hosts.map(named);
+  const backup = spares.length ? ` (or ${spares.join(" or ")}, if that is down)` : "";
+  $("google-note").hidden = !config.demo || !spares.includes("Google Gemini");
   $("where").textContent = config.demo ? named(config.demo_host) + backup : "the AI provider you choose";
   if (!config.demo) $("intro-message").textContent = "This copy has no demo key. Add your own key in Settings first.";
   showOwnKey();

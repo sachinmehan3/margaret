@@ -23,5 +23,7 @@ services:
         sync: false
       - key: BACKUP_MODEL
         value: openai/gpt-oss-120b
+      - key: GEMINI_API_KEY
+        sync: false
       - key: MAX_DEMO_VISITS_PER_DAY
         value: "60"
