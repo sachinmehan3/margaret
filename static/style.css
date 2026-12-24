@@ -46,7 +46,7 @@ body[data-screen="intro"] #visit, body[data-screen="intro"] #controls, body[data
   perspective: 1400px;
   overflow: hidden;
 }
-.room { position: absolute; inset: 0; width: 100%; height: 100%; }
+.room { position: absolute; inset: 0; isolation: isolate; }
 .door {
   position: absolute;
   inset: 0;
@@ -56,7 +56,7 @@ body[data-screen="intro"] #visit, body[data-screen="intro"] #controls, body[data
   transition: transform 1.4s cubic-bezier(0.3, 0.9, 0.3, 1);
   box-shadow: inset 0 0 0 1.4rem #37697a, inset 0 0 0 1.55rem #28505c;
 }
-body[data-stage="closed"] { --angle: 38deg; }
+body[data-stage="closed"] { --angle: 46deg; }
 body[data-stage="wary"] { --angle: 66deg; }
 body[data-stage="open"] { --angle: 83deg; }
 .plate { position: absolute; top: 13%; left: 50%; translate: -50%; padding: 0.3rem 0.9rem; background: var(--brass); font-weight: 700; border-radius: 2px; }
@@ -65,13 +65,12 @@ body[data-stage="open"] { --angle: 83deg; }
 .knocking .door { animation: knock 0.5s; }
 @keyframes knock { 0%, 40%, 80% { translate: 0; } 20%, 60% { translate: 0 2px; } }
 
-.face { display: none; }
-body[data-stage="closed"] .face.closed, body[data-stage="wary"] .face.wary, body[data-stage="open"] .face.open, body[data-stage="shut"] .face.wary { display: block; }
-.head { transform-origin: 238px 385px; transition: transform 1s; }
-body[data-stage="closed"] .head { transform: rotate(7deg) translateX(5px); }
-body[data-stage="open"] .head { transform: rotate(-4deg); }
-body.speaking .margaret { animation: talk 1.1s ease-in-out infinite alternate; }
-@keyframes talk { to { transform: translateY(-2px); } }
+/* Her five pictures sit on top of each other. app.js raises the one that fits and fades it in. */
+.room { transform-origin: 0 40%; transition: transform 1.4s cubic-bezier(0.3, 0.9, 0.3, 1); }
+.room img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%; z-index: 0; }
+.room img[data-face="wary"] { z-index: 1; }
+/* With the door nearly shut she would be hidden behind it, so the view moves in and brings her into the gap. */
+body[data-stage="closed"] .room { transform: scale(1.25); }
 
 .words { grid-column: 2; align-self: end; padding: 5rem 0 2.5rem; max-width: 38rem; }
 .words.intro p + p { margin-top: 0.8rem; }

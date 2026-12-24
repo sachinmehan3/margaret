@@ -22,6 +22,7 @@ from typing import Awaitable, Callable
 
 from . import trust as trust_rules
 from .coach import give_feedback
+from .face import face, is_troubled
 from .persona import OPENING_LINE, REASONS, Reason, plan_lapses, system_prompt
 from .text import SentenceChunker, clean_for_speech
 from .trust import Speech
@@ -171,7 +172,8 @@ class Session:
 
             self.trust = turn.trust_after = trust_rules.apply(self.trust, turn.manner, turn.speech)
             stage_after = trust_rules.stage(self.trust)
-            await self._send_mood()
+            hurt = trust_rules.change(turn.manner, turn.speech) < 0
+            await self._send_mood(face(stage_after, hurt, turn.number in self._lapses))
 
             turn.draft_used = stage_after == stage_before
             if not turn.draft_used:
@@ -233,6 +235,8 @@ class Session:
             if turn.first_sentence_ms is None:
                 turn.first_sentence_ms = ms()
             turn.margaret = f"{turn.margaret} {sentence}".strip()
+            if is_troubled(sentence, trust_rules.stage(self.trust), self.reason):
+                await self.send({"type": "face", "face": "sad"})
             await self.send({"type": "say", "turn": turn.number, "voice": "margaret", "text": sentence})
         if not turn.margaret:
             raise RuntimeError("empty reply")
@@ -310,8 +314,8 @@ class Session:
             "drafts_used": sum(t.draft_used for t in self.turns),
         }
 
-    async def _send_mood(self) -> None:
-        await self.send({"type": "mood", "trust": self.trust, "stage": trust_rules.stage(self.trust)})
+    async def _send_mood(self, look: str = "wary") -> None:
+        await self.send({"type": "mood", "trust": self.trust, "stage": trust_rules.stage(self.trust), "face": look})
 
 
 def explain(exc: Exception) -> str:

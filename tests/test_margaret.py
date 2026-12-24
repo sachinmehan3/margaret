@@ -12,10 +12,11 @@ from app import trust
 from app.coach import give_feedback
 from app.config import ModelConfig, Settings, load_settings
 from app.ear import transcribe
+from app.face import FACES, face, is_troubled
 from app.mouth import split
 from app.llm import LLM, parse_json
 from app.persona import LAPSES, REASONS, pick_reason, plan_lapses, system_prompt
-from app.server import create_app, visitor_config
+from app.server import STATIC_DIR, create_app, visitor_config
 from app.session import Session, Turn
 from app.text import clean_for_speech, in_text
 from app.trust import Speech
@@ -653,3 +654,28 @@ def test_browsers_never_use_an_old_copy_of_the_page(path):
     model = ModelConfig("http://localhost", "m", "k")
     answer = TestClient(create_app(Settings(model, model, model), make_llm=lambda *_: FakeLLM())).get(path)
     assert answer.status_code == 200 and answer.headers["cache-control"] == "no-cache"
+
+
+@pytest.mark.parametrize("stage, hurt, lapse, shown", [
+    ("wary", False, False, "wary"), ("open", False, False, "warm"), ("closed", False, False, "annoyed"),
+    ("wary", True, False, "annoyed"), ("open", True, True, "annoyed"), ("wary", False, True, "unsure"), ("closed", False, True, "annoyed"),
+])
+def test_her_face_fits_the_moment(stage, hurt, lapse, shown):
+    assert face(stage, hurt, lapse) == shown
+
+
+@pytest.mark.parametrize("key, line", [
+    ("fall", "I slipped, dear. I lay there on that cold floor."), ("rushed", "They tipped it right over my head."),
+    ("embarrassed", "I don\u2019t like being seen, not since Harold."), ("muddled", "I got in a muddle and someone laughed."),
+])
+def test_she_looks_sad_only_when_telling_someone_she_trusts(key, line):
+    reason = next(r for r in REASONS if r.key == key)
+    assert is_troubled(line, "open", reason)
+    assert not is_troubled(line, "wary", reason) and not is_troubled("A cup of tea would be lovely, dear.", "open", reason)
+
+
+def test_every_face_has_a_small_picture():
+    page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for name in FACES:
+        assert f'data-face="{name}"' in page
+        assert (STATIC_DIR / "margaret" / f"{name}.webp").stat().st_size < 200_000

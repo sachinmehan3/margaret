@@ -52,6 +52,7 @@ class Reason:
     story: str  # what she tells someone she trusts
     accept: str  # what would answer her worry
     short: str  # one line for the student's report
+    telling: str  # words that show she is telling the story now, so the page can show it on her face
 
 
 REASONS = (
@@ -61,6 +62,7 @@ REASONS = (
         "Last winter you slipped in the shower. You were on the cold floor for a while before someone came, and the door was open to the corridor. You have been frightened of it ever since.",
         "a warm room, a chair to sit on, the bathroom door shut, someone close by",
         "She slipped in the shower last winter and lay on the cold floor until someone came.",
+        r"\b(slipped|fell(?! asleep)|fallen|lay (there|on)|on (the|that) (cold |wet |hard )*(floor|tiles)|cold floor)\b",
     ),
     Reason(
         "rushed",
@@ -68,6 +70,7 @@ REASONS = (
         "Last time, the person helping you was in a rush. They tipped water over your head without a word of warning, it went over your face and you could not catch your breath. They were chatting to someone else and did not notice. You have dreaded it ever since.",
         "holding the shower head yourself, keeping your face and hair dry, being told what is coming next, nobody hurrying you",
         "Someone in a hurry once poured water over her face without warning, and she couldn't catch her breath.",
+        r"\b(over my (head|face)|in my (face|eyes)|(catch|get) my breath|couldn't breathe|tipped|poured water|(without|no|not) (a word|a word of warning|warning))\b",
     ),
     Reason(
         "embarrassed",
@@ -75,6 +78,7 @@ REASONS = (
         "You hate being seen undressed. Harold was the only one who ever saw you, and your body is not what it was. Last time it was someone you had never met before, and you felt so ashamed that you cried afterwards.",
         "a big towel around you the whole time, washing yourself while they wait outside, having someone you know, not being looked at",
         "She feels ashamed of being seen undressed, especially by someone she doesn't know.",
+        r"\b(undressed|naked|ashamed|being seen|be seen|(let|had) (anyone|anybody|someone|a stranger) see|see(ing)? me (like|that way|undressed|without)|(look|looked|looking|stare|stared|staring) at me|my body|i cried)\b",
     ),
     Reason(
         "muddled",
@@ -82,6 +86,7 @@ REASONS = (
         "Last time you got in a muddle. You stood there with the taps and could not think what came next, and you put shampoo on before you had even undressed. Someone laughed. You are afraid it means your memory is getting worse, and you do not want anyone to see it.",
         "someone calmly telling you one step at a time, things laid out in order, no fuss if you forget, nobody laughing",
         "She got muddled in the shower and someone laughed. She's afraid her memory is getting worse.",
+        r"\b((someone|somebody|they|she|girl|one) (just )?laughed|laugh(ed|ing)? at me|shampoo|the taps|what (came|comes) next|got (in|into|in such) a (bit of a )?muddle|got (all )?muddled|getting worse)\b",
     ),
 )
 

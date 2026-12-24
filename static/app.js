@@ -14,7 +14,7 @@ const state = {
   provider: { provider: "demo" }, // a visitor's key lives here, in memory only
   turn: 0,
   typing: false,
-  mood: { trust: 35, stage: "wary" },
+  mood: { trust: 35, stage: "wary", face: "wary" },
   releasedAt: null, // when the student stopped talking
   waits: [], // from the student stopping to Margaret's voice starting
 };
@@ -408,13 +408,35 @@ function fitWords() {
   $("visit").classList.toggle("long", $("you").textContent.length + 2 * $("line").textContent.length > 330);
 }
 
-function showMood({ trust, stage }) {
-  state.mood = { trust, stage };
+function showMood({ trust, stage, face }) {
+  state.mood = { trust, stage, face };
   document.body.dataset.stage = stage;
+}
+
+// The new picture fades in on top while the old one stays solid underneath, so she never
+// goes see-through. One fade at a time, and if more changes arrive, only the latest is shown.
+const faces = { shown: "wary", wanted: "wary", busy: false, top: 1 };
+const FADE_MS = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 900;
+
+async function showFace(face) {
+  faces.wanted = face;
+  if (faces.busy) return;
+  faces.busy = true;
+  try {
+    while (faces.shown !== faces.wanted) {
+      const next = faces.wanted, img = document.querySelector(`.room img[data-face="${next}"]`);
+      await img.decode(); // never fade in a half-loaded picture
+      img.style.zIndex = ++faces.top;
+      await img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: "ease-in-out" }).finished;
+      faces.shown = next;
+    }
+  } catch { /* the picture did not load, so she keeps the face she has */ }
+  faces.busy = false;
 }
 
 const handlers = {
   mood: showMood,
+  face(e) { state.mood.face = e.face; }, // shown when her reply is ready, so her face changes once per reply
   turn_start(e) { state.turn = e.turn; voice.heard = ""; },
   say(e) {
     status("");
@@ -424,6 +446,7 @@ const handlers = {
     if (!e.ai) voice.say(e.text, e.voice, e.turn); // an AI clip follows when the reply is complete
   },
   turn_end(e) {
+    showFace(state.mood.face);
     for (const clip of e.clips ?? []) voice.say(clip.text, "margaret", e.turn, voice.expect(clip.id));
   },
   clip(e) { voice.arrived(e.id, e.data); },
