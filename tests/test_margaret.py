@@ -551,3 +551,13 @@ def test_a_stalled_speech_service_does_not_leave_the_student_waiting(monkeypatch
             pass
         ws.send_json({"type": "audio", "mime": "audio/webm", "data": "AAAA"})
         assert ws.receive_json() == NOT_HEARD
+
+
+@pytest.mark.parametrize("said,faint,expected", [
+    ("Thank you.", True, ""),  # made up from near-silence
+    ("Thank you.", False, "Thank you."),  # really said
+    (".", False, ""),
+    ("Are you warm enough?", True, "Are you warm enough?"),  # a quiet voice still counts
+])
+def test_words_made_up_from_silence_are_dropped(said, faint, expected):
+    assert asyncio.run(transcribe([(FakeEar(said), "whisper")], "audio/wav", "AAAA", faint)) == expected

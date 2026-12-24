@@ -126,7 +126,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
         async def hear(msg: dict) -> None:
             started = time.perf_counter()
             try:
-                text = await asyncio.wait_for(transcribe(ears, str(msg.get("mime") or ""), str(msg.get("data") or "")), LONGEST_WAIT_TO_HEAR_S)
+                text = await asyncio.wait_for(transcribe(ears, str(msg.get("mime") or ""), str(msg.get("data") or ""), bool(msg.get("faint"))), LONGEST_WAIT_TO_HEAR_S)
                 log.info("speech to text took %.1fs for %d KB", time.perf_counter() - started, len(str(msg.get("data"))) // 1365)
                 await send({"type": "heard", "text": text})
             except NeedsWav:

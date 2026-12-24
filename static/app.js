@@ -3,8 +3,11 @@
 const $ = (id) => document.getElementById(id);
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const synth = window.speechSynthesis;
-// Safari has speech recognition too, but it is unreliable and can depend on Siri being on.
-const browserHears = Boolean(Recognition) && /Chrome|Chromium|Edg\//.test(navigator.userAgent);
+// Only Chrome and Edge do this well. Safari's version is unreliable and can depend on Siri being on,
+// and Brave and others have the feature but aren't allowed to use the service behind it.
+const browserHears = Boolean(Recognition) && /Chrome|Edg\//.test(navigator.userAgent)
+  && Boolean(navigator.userAgentData?.brands.some((b) => ["Google Chrome", "Microsoft Edge"].includes(b.brand)));
+const SILENT = 0.0005, FAINT = 0.006; // loudness of the loudest moment; ordinary speech is about 0.1
 
 const state = {
   socket: null,
@@ -103,7 +106,7 @@ function knockSound() {
 
 // --------------------------------------------------------------- listening
 
-const ear = { active: null, pressedAt: 0, latched: false, browserFailed: false, serverHears: false, mic: null, last: null, wantsWav: false };
+const ear = { active: null, pressedAt: 0, latched: false, browserFailed: false, serverHears: false, mic: null, last: null, wantsWav: false, emptyHolds: 0 };
 const MAX_RECORDING_MS = 60000;
 
 // Chrome and Edge turn speech into text themselves. Other browsers record it for the server to do.
@@ -139,11 +142,14 @@ function startListening() {
     ear.latched = false;
     showListening(false);
     if (text) {
+      ear.emptyHolds = 0;
       sendLine(text, wordsPerMinute(text, (ended - began) / 1000), interrupted);
     } else if (["service-not-allowed", "network", "language-not-supported"].includes(problem) && ear.serverHears) {
       ear.browserFailed = true; // some browsers have the feature but block it, so record instead
       status("Your browser couldn't turn that into text. Hold the button and say it again.");
     } else {
+      if (!problem || problem === "no-speech") ear.emptyHolds += 1;
+      if (ear.emptyHolds >= 2 && ear.serverHears) ear.browserFailed = true; // try recording instead next time
       status({
         "not-allowed": "The microphone is blocked. Allow it in your browser's address bar, or type instead.",
         "service-not-allowed": "This browser won't turn speech into text. Type instead, or try Chrome or Edge.",
@@ -183,10 +189,10 @@ async function record(interrupted) {
     if (seconds < 0.5 || document.body.dataset.screen !== "visit") { status("Nothing was heard. Hold the button while you speak."); return; }
     status("One moment");
     const recording = await new Blob(parts).arrayBuffer();
-    let wav = null, silent = false;
-    try { wav = await toWav(recording.slice(0)); silent = !wav; } catch { /* can't be checked here, so let the server try */ }
-    if (silent) { state.releasedAt = null; status("Nothing was heard. Hold the button while you speak."); return; }
-    ear.last = { seconds, interrupted, wav };
+    let wav = null, loudest = 1;
+    try { ({ wav, loudest } = await toWav(recording.slice(0))); } catch { /* can't be checked here, so let the server try */ }
+    if (loudest < SILENT) { nothingHeard(); return; }
+    ear.last = { seconds, interrupted, wav, faint: loudest < FAINT };
     if (ear.wantsWav && wav) sendAudio("audio/wav", wav);
     else sendAudio(recorder.mimeType || kind || "", recording);
   };
@@ -196,16 +202,15 @@ async function record(interrupted) {
 }
 
 // Turn any browser's recording into plain 16 kHz WAV, the only kind the backup service accepts.
-// Returns null for silence, because speech-to-text makes up words such as "Thank you" from it.
+// Also returns how loud the loudest moment was, because speech-to-text makes up words from silence.
 async function toWav(recording) {
   const sound = (await new OfflineAudioContext(1, 1, 16000).decodeAudioData(recording)).getChannelData(0);
-  let heard = false;
-  for (let i = 0; i + 800 <= sound.length && !heard; i += 800) { // 50 milliseconds at a time
+  let loudest = 0;
+  for (let i = 0; i + 800 <= sound.length; i += 800) { // 50 milliseconds at a time
     let total = 0;
     for (let j = i; j < i + 800; j++) total += sound[j] * sound[j];
-    heard = Math.sqrt(total / 800) > 0.006;
+    loudest = Math.max(loudest, Math.sqrt(total / 800));
   }
-  if (!heard) return null;
   const view = new DataView(new ArrayBuffer(44 + sound.length * 2));
   const word = (at, letters) => [...letters].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
   word(0, "RIFF"); view.setUint32(4, 36 + sound.length * 2, true); word(8, "WAVEfmt ");
@@ -213,17 +218,25 @@ async function toWav(recording) {
   view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
   word(36, "data"); view.setUint32(40, sound.length * 2, true);
   sound.forEach((v, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
-  return view.buffer;
+  return { wav: view.buffer, loudest };
 }
 
 function sendAudio(mime, buffer) {
   const bytes = new Uint8Array(buffer);
   let raw = "";
   for (let i = 0; i < bytes.length; i += 32768) raw += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  send({ type: "audio", mime, data: btoa(raw) });
+  send({ type: "audio", mime, data: btoa(raw), faint: Boolean(ear.last?.faint) });
+}
+
+function nothingHeard() {
+  state.releasedAt = null;
+  const name = ear.mic?.getAudioTracks()[0]?.label || ear.micName;
+  status(name ? `Nothing was heard from "${name}". If that's the wrong microphone, change it in your browser's settings.`
+    : "Nothing was heard. Hold the button while you speak.");
 }
 
 function closeMic() {
+  ear.micName = ear.mic?.getAudioTracks()[0]?.label || ear.micName;
   ear.mic?.getTracks().forEach((track) => track.stop());
   ear.mic = null;
 }
@@ -307,7 +320,7 @@ const handlers = {
     const { seconds, interrupted } = ear.last;
     ear.last = null;
     if (e.text) sendLine(e.text, wordsPerMinute(e.text, seconds), interrupted);
-    else { state.releasedAt = null; status("Nothing was heard. Hold the button while you speak."); }
+    else { nothingHeard(); }
   },
   need_wav() { // the backup service can't read the browser's own format, so send the same words as WAV
     ear.wantsWav = true;
