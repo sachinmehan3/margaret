@@ -176,8 +176,8 @@ class Session:
 
             self.trust = turn.trust_after = trust_rules.apply(self.trust, turn.manner, turn.speech)
             stage_after = trust_rules.stage(self.trust)
-            hurt = trust_rules.change(turn.manner, turn.speech) < 0
-            await self._send_mood(face(stage_after, hurt, bool(self._moment(turn, stage_after)["lapse"])))
+            change = trust_rules.change(turn.manner, turn.speech)
+            await self._send_mood(face(stage_after, change < 0, bool(self._moment(turn, stage_after)["lapse"])), change)
 
             turn.draft_used = stage_after == stage_before
             if not turn.draft_used:
@@ -338,8 +338,8 @@ class Session:
             "drafts_used": sum(t.draft_used for t in self.turns),
         }
 
-    async def _send_mood(self, look: str = "wary") -> None:
-        await self.send({"type": "mood", "trust": self.trust, "stage": trust_rules.stage(self.trust), "face": look})
+    async def _send_mood(self, look: str = "wary", change: int = 0) -> None:
+        await self.send({"type": "mood", "trust": self.trust, "stage": trust_rules.stage(self.trust), "face": look, "change": change})
 
 
 def explain(exc: Exception) -> str:

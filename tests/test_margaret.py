@@ -159,6 +159,17 @@ def test_no_memory_lapse_while_she_is_upset():
     assert "YOUR MEMORY RIGHT NOW" not in system_prompt("closed", REASONS[0], LAPSES[0])
 
 
+def test_the_page_is_told_whether_a_line_earned_or_cost_trust():
+    async def run():
+        session, _, events = make_session()
+        await session.open()
+        for line in ("How are you feeling?", "Hurry up, Margaret.", "Sorry, I'm crying."):
+            await say(session, line)
+        opening, kind, rude = [e["change"] for e in events if e["type"] == "mood"]  # and no sound at all for the upset line
+        assert opening == 0 and kind >= 4 and rude < 0
+    asyncio.run(run())
+
+
 def test_she_brings_the_shower_back_when_the_talk_wanders():
     async def run():
         session, llm, _ = make_session()

@@ -509,6 +509,31 @@ function fitWords() {
   $("visit").classList.toggle("long", $("you").textContent.length + 2 * $("line").textContent.length > 330);
 }
 
+// A soft sound for how the student's line landed: three notes up if it earned her trust, two down
+// if it cost some, and nothing for a line that did neither. Made here, so there is nothing to load.
+const NOTES = { up: [[523, 0], [659, 0.09], [784, 0.18]], down: [[330, 0], [262, 0.15]] };
+
+function chime(audio, way) {
+  for (const [pitch, after] of NOTES[way]) {
+    for (const [overtone, loudness, length] of [[1, 0.07, 0.42], [4, 0.012, 0.12]]) { // the short high one gives it a wooden tap
+      if (way === "down" && overtone > 1) continue; // softer and duller, never a buzzer
+      const note = audio.createOscillator(), volume = audio.createGain(), start = audio.currentTime + 0.02 + after;
+      note.frequency.value = pitch * overtone;
+      volume.gain.setValueAtTime(0, start);
+      volume.gain.linearRampToValueAtTime(loudness, start + 0.012);
+      volume.gain.exponentialRampToValueAtTime(0.0001, start + length);
+      note.connect(volume).connect(audio.destination);
+      note.start(start);
+      note.stop(start + length);
+    }
+  }
+}
+
+function playTrust(change) {
+  const way = change >= 4 ? "up" : change < 0 ? "down" : "";
+  if (way && voice.sound && $("trust-sounds").checked) chime(voice.sound, way);
+}
+
 function showMood({ trust, stage, face }) {
   state.mood = { trust, stage, face };
   document.body.dataset.stage = stage;
@@ -536,7 +561,7 @@ async function showFace(face) {
 }
 
 const handlers = {
-  mood: showMood,
+  mood(e) { showMood(e); playTrust(e.change); },
   face(e) { state.mood.face = e.face; }, // shown when her reply is ready, so her face changes once per reply
   turn_start(e) { state.turn = e.turn; state.unspoken = []; voice.heard = ""; },
   say(e) {

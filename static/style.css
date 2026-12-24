@@ -115,6 +115,8 @@ dialog::backdrop { background: rgb(22 41 46 / 0.72); }
 #pause p { font-size: 1.4rem; line-height: 1.4; margin-bottom: 1.6rem; }
 #settings label { display: block; font-weight: 700; margin: 1.1rem 0 0.3rem; }
 #settings select, #settings input { width: auto; }
+#settings .tick { display: flex; align-items: center; gap: 0.6rem; font-weight: 400; }
+#settings .tick input { flex: none; width: 1.2rem; height: 1.2rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--ink); }
 #settings > form > select, #own-key > input, #own-address > input { width: 100%; }
 .hint { font-size: 0.89rem; color: #3d575d; margin-top: 0.4rem; }
 
