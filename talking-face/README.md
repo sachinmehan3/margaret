@@ -1,8 +1,10 @@
 # A talking face for Margaret (work in progress)
 
-An experiment: a 3D Margaret who speaks in the browser, with lip sync, moods and blinking. **It isn't part of the live site or the main branch.** For now she says five recorded lines on a test page.
+An experiment: a 3D Margaret who speaks in the browser, with lip sync, moods and blinking. **It isn't part of the live site yet.** For now she says five recorded lines on a test page.
 
 ![Margaret as a 3D character with white hair, round glasses and a purple cardigan, looking wary, annoyed, sad, unsure and warm](moods.jpg)
+
+**[Watch her say all five lines, with sound (34 seconds)](../docs/talking-face.mp4)**
 
 ## Try it
 

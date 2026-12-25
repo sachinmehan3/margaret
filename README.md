@@ -21,6 +21,16 @@ The [one-page note](docs/Sachin_Mehan_Margaret_Note.pdf) covers the design choic
 - **She can still say no.** Respecting that is a good outcome. The feedback never treats a shower as winning.
 - **If the student is genuinely upset, the role-play stops.** A different voice says so and directs them to their trainer. They get support, not a critique. An "I need to stop" button does the same without relying on AI.
 
+## Work in progress: a talking face
+
+A 3D Margaret who speaks in the browser, with lip sync, blinking and moods. **She isn't on the live site yet.** For now she says five recorded lines.
+
+[![A 3D Margaret with white hair, round glasses and a purple cardigan, first wary, then warm, with captions as she speaks](docs/talking-face.webp)](docs/talking-face.mp4)
+
+**[Watch all five lines with sound (34 seconds)](docs/talking-face.mp4)**, or see [how it works and what's missing](https://github.com/sachinmehan3/margaret/tree/talking-face/talking-face) on its own branch. No AI model moves her lips: they follow her words and the timing of the recording.
+
+Her 3D model is adapted from [Cartoon Base Mesh Old Female](https://sketchfab.com/3d-models/cartoon-base-mesh-old-female-free-3d-model-b75f48a4163942188e09311a1ccec0ad) by Lorry Creative, under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
+
 ## How it works
 
 ```text
@@ -65,12 +75,6 @@ The tests that need no key run with `pytest`. The ones that call a model are in 
 - If no AI can check a line for distress, Margaret doesn't answer it. The app says so, asks if the student is okay, and checks that line again with their next one.
 - The Gemini backup is on Google's free plan, so Google may use the text to improve its products. Use a paid plan with real students.
 - Speech always goes to an online service to become text: the browser's own in Chrome and Edge, or Groq and Bedrock elsewhere. Recording adds about a second. It was tested in Brave, and in Edge set up to behave like Safari and Firefox, but not yet on a real Mac.
-
-## Work in progress: a talking face
-
-[`talking-face/`](talking-face) is an experiment with a 3D Margaret who speaks in the browser, with lip sync and moods. It only says five recorded lines so far, and it isn't connected to the app or the live site.
-
-![Margaret as a 3D character showing five moods](talking-face/moods.jpg)
 
 ## Run it
 
