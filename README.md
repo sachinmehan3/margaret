@@ -25,9 +25,9 @@ The [one-page note](docs/Sachin_Mehan_Margaret_Note.pdf) covers the design choic
 
 A 3D Margaret who speaks in the browser, with lip sync, blinking and moods. **She isn't on the live site yet.** For now she says five recorded lines.
 
-[![A 3D Margaret with white hair, round glasses and a purple cardigan, first wary, then warm, with captions as she speaks](docs/talking-face.webp)](docs/talking-face.mp4)
+[![A 3D Margaret with white hair, round glasses and a purple cardigan, first wary, then warm, with captions as she speaks](docs/talking-face.webp)](https://cdn.jsdelivr.net/gh/sachinmehan3/margaret@main/docs/talking-face.mp4)
 
-**[Watch all five lines with sound (34 seconds)](docs/talking-face.mp4)**, or see [how it works and what's missing](https://github.com/sachinmehan3/margaret/tree/talking-face/talking-face) on its own branch. No AI model moves her lips: they follow her words and the timing of the recording.
+**[Watch all five lines with sound (34 seconds)](https://cdn.jsdelivr.net/gh/sachinmehan3/margaret@main/docs/talking-face.mp4)**, or see [how it works and what's missing](https://github.com/sachinmehan3/margaret/tree/talking-face/talking-face) on its own branch. No AI model moves her lips: they follow her words and the timing of the recording.
 
 Her 3D model is adapted from [Cartoon Base Mesh Old Female](https://sketchfab.com/3d-models/cartoon-base-mesh-old-female-free-3d-model-b75f48a4163942188e09311a1ccec0ad) by Lorry Creative, under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
 
