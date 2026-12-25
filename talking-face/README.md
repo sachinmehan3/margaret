@@ -4,7 +4,7 @@ An experiment: a 3D Margaret who speaks in the browser, with lip sync, moods and
 
 ![Margaret as a 3D character with white hair, round glasses and a purple cardigan, looking wary, annoyed, sad, unsure and warm](moods.jpg)
 
-**[Watch her say all five lines, with sound (34 seconds)](../docs/talking-face.mp4)**
+**[Watch her say all five lines, with sound (34 seconds)](https://cdn.jsdelivr.net/gh/sachinmehan3/margaret@main/docs/talking-face.mp4)**
 
 ## Try it
 
