@@ -66,6 +66,12 @@ The tests that need no key run with `pytest`. The ones that call a model are in 
 - The Gemini backup is on Google's free plan, so Google may use the text to improve its products. Use a paid plan with real students.
 - Speech always goes to an online service to become text: the browser's own in Chrome and Edge, or Groq and Bedrock elsewhere. Recording adds about a second. It was tested in Brave, and in Edge set up to behave like Safari and Firefox, but not yet on a real Mac.
 
+## Work in progress: a talking face
+
+[`talking-face/`](talking-face) is an experiment with a 3D Margaret who speaks in the browser, with lip sync and moods. It only says five recorded lines so far, and it isn't connected to the app or the live site.
+
+![Margaret as a 3D character showing five moods](talking-face/moods.jpg)
+
 ## Run it
 
 ```bash

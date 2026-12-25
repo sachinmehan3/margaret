@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talking face test</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --wall:#e9ddb8; --wool:#5b2f52; --ink:#33222f; --chair:#48633a; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--wall); color:var(--ink); font:17px/1.4 Georgia, serif;
+         display:grid; grid-template-columns:minmax(0,1.3fr) minmax(320px,1fr); }
+  #stage { height:100vh; position:relative; background:linear-gradient(#f3ead0, #d9c892); }
+  #face { position:absolute; inset:0; }
+  #status { position:absolute; left:0; right:0; bottom:24px; text-align:center; }
+  main { padding:14px 36px; align-self:center; }
+  h1 { font-size:27px; line-height:1.2; margin:0 0 4px; font-weight:normal; }
+  p { margin:0 0 10px; max-width:60ch; font-size:15px; }
+  button { font:inherit; text-align:left; display:block; width:100%; padding:5px 14px; margin:0 0 6px;
+           color:var(--ink); background:#fbf6e6; border:1px solid #bfae7c; border-radius:4px; cursor:pointer; }
+  button:hover:not(:disabled) { background:#fff; }
+  button:focus-visible { outline:3px solid var(--chair); outline-offset:2px; }
+  button:disabled { opacity:.5; cursor:default; }
+  button b { display:block; font-weight:normal; color:var(--wool); }
+  button[aria-pressed=true] { background:var(--wool); color:#fff; border-color:var(--wool); }
+  button[aria-pressed=true] b { color:#f3dfe9; }
+  #stop { background:var(--chair); color:#fff; border-color:var(--chair); margin-top:10px; text-align:center; }
+  label { display:flex; align-items:center; gap:14px; margin-top:8px; }
+  select { flex:1; font:inherit; color:var(--ink); background:#fbf6e6; border:1px solid #bfae7c; border-radius:4px; padding:6px 10px; }
+  select:focus-visible { outline:3px solid var(--chair); outline-offset:2px; }
+  input { flex:1; accent-color:var(--wool); }
+  output { min-width:3ch; }
+  #stop:hover:not(:disabled) { background:#39502d; }
+  .credit { font-size:12px; margin:12px 0 0; opacity:.75; }
+  @media (max-width:820px) { body { grid-template-columns:1fr; } #stage { height:58vh; } main { padding:24px 20px; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js/+esm",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/",
+  "talkinghead": "https://cdn.jsdelivr.net/npm/@met4citizen/talkinghead@1.8.2/modules/talkinghead.mjs"
+} }
+</script>
+</head>
+<body>
+<div id="stage"><div id="face"></div><div id="status" role="status">Loading the character</div></div>
+<main>
+  <h1>Talking face test</h1>
+  <p>Work in progress: Margaret's first 3D face, saying five recorded lines. The other faces are samples to compare with.</p>
+  <div id="lines"></div>
+  <button id="stop" disabled>Interrupt</button>
+  <label for="who">Face <select id="who">
+    <option value="margaret">Margaret (7 MB)</option><option value="avaturn">Realistic (14 MB)</option><option value="brunette">Cartoon (5 MB)</option><option value="mpfb">The first one (37 MB)</option>
+  </select></label>
+  <label for="jaw">Jaw <input id="jaw" type="range" min="0" max="2.5" step="0.1" value="1"> <output id="amount" for="jaw">1.0</output></label>
+  <p class="credit">Margaret is based on "Cartoon Base Mesh Old Female" by Lorry Creative on Sketchfab, CC BY-NC 4.0. Changed: face shapes, skeleton, colours, clothes and glasses.</p>
+</main>
+<script type="module">
+import * as THREE from "three";
+import { TalkingHead } from "talkinghead";
+import { timeSounds } from "./timing.js";
+import { soundsOf, mouthCurves, at } from "./lips.js";
+
+const LINES = [
+  { mood: "wary", label: "Wary", text: "Who's that? I don't want a shower today, thank you." },
+  { mood: "annoyed", label: "Annoyed", text: "I said no. I'm not going in there, so you can stop asking." },
+  { mood: "sad", label: "Sad", text: "I slipped in there last winter. I lay on that cold floor until someone came." },
+  { mood: "unsure", label: "Unsure", text: "Now, what was I saying? Was it something about the tea?" },
+  { mood: "warm", label: "Warm", text: "Come in, dear. Mind the rug, it slips. I was just listening to the wireless." },
+];
+const $ = id => document.getElementById(id);
+const say = t => { $("status").textContent = t; };
+
+const head = new TalkingHead($("face"), {
+  // Only clips are played here, but the class refuses to start without a voice address.
+  ttsEndpoint: "unused",
+  lipsyncModules: ["en"], lipsyncLang: "en",
+  cameraView: "head", cameraDistance: 0.1, cameraX: -0.32, cameraY: 0, modelPixelRatio: Math.min(devicePixelRatio, 2), modelFPS: 60,
+  avatarIdleEyeContact: 0.5, avatarSpeakingEyeContact: 0.8, avatarSpeakingHeadMove: 0.5,
+  lightAmbientColor: 0xfff1e0, lightAmbientIntensity: 0.9, lightDirectColor: 0xffdcb0, lightDirectIntensity: 5, lightDirectPhi: 1.0, lightDirectTheta: 0.7,
+});
+
+// Gentler moods than the library's own, which are strong enough to look like a cartoon.
+const FACES = {
+  wary:    { browDownLeft: 0.15, browDownRight: 0.15, eyeSquintLeft: 0.15, eyeSquintRight: 0.15, mouthPressLeft: 0.15, mouthPressRight: 0.15 },
+  annoyed: { browDownLeft: 0.5, browDownRight: 0.5, eyeSquintLeft: 0.2, eyeSquintRight: 0.2, mouthFrownLeft: 0.25, mouthFrownRight: 0.25, noseSneerLeft: 0.1, noseSneerRight: 0.1 },
+  sad:     { browInnerUp: 0.65, mouthFrownLeft: 0.3, mouthFrownRight: 0.3, eyeWideLeft: 0.2, eyeWideRight: 0.2 },
+  unsure:  { browInnerUp: 0.45, browOuterUpLeft: 0.35, eyeWideLeft: 0.6, eyeWideRight: 0.6 },
+  warm:    { mouthSmile: 0.5, cheekSquintLeft: 0.35, cheekSquintRight: 0.35, browInnerUp: 0.15 },
+};
+const still = { name: "pose", delay: [5000, 30000], vs: { pose: ["straight"] } };
+const asked = new URLSearchParams(location.search).get("face"), menu = document.getElementById("who");
+const who = menu.value = [...menu.options].some(o => o.value === asked) ? asked : "margaret";
+const hers = who === "margaret"; // her eyes are already big, so they need no help to look awake
+// She bows less than the library's characters. From above, a level mouth looks like a smile and calm eyes look sleepy.
+const upright = a => ({ ...a,
+  idle: { ...a.idle, vs: { ...a.idle.vs, bodyRotateX: [[-0.09, 0.0]] } },
+  speaking: { ...a.speaking, vs: { ...a.speaking.vs, bodyRotateX: [[-0.1, 0.02, 1, 2]] } },
+});
+const awake = hers ? {} : { eyeWideLeft: 0.4, eyeWideRight: 0.4 };
+if (hers) {
+  Object.assign(FACES.unsure, { eyeWideLeft: 0.3, eyeWideRight: 0.3 });
+  Object.assign(FACES.sad, { eyeWideLeft: 0, eyeWideRight: 0, mouthFrownLeft: 0.9, mouthFrownRight: 0.9 });
+  Object.assign(FACES.wary, { browDownLeft: 0.45, browDownRight: 0.45, browInnerUp: 0.1, mouthFrownLeft: 0.5, mouthFrownRight: 0.5, eyeSquintLeft: 0, eyeSquintRight: 0 });
+  Object.assign(FACES.warm, { mouthSmile: 0.8 });
+  Object.assign(FACES.annoyed, { eyeSquintLeft: 0, eyeSquintRight: 0, mouthFrownLeft: 0.85, mouthFrownRight: 0.85, browDownLeft: 0.9, browDownRight: 0.9 });
+}
+for (const [name, face] of Object.entries(FACES)) {
+  const calm = head.animMoods.neutral;
+  head.animMoods[name] = { ...calm, baseline: { ...awake, ...face }, 
+    // The random mouth twitches are left out: they made her mouth crooked while she spoke.
+    anims: calm.anims.filter(a => a.name !== "mouth").map(a => a.name === "pose" ? still : hers && a.name === "head" ? upright(a) : a) };
+}
+
+// Moves the mouth on every picture, following the sound as it is heard.
+const mouth = {}; // how far each shape is moved right now
+head.opt.update = dt => {
+  rollLids(dt);
+  const ctx = head.audioCtx, playing = current?.curves && head.audioSpeechSource;
+  if (playing && current.start === undefined) current.start = ctx.currentTime;
+  // The speakers run a little behind the browser's clock, so ask what is coming out of them now.
+  const t = playing ? (ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0) - current.start) * 1000 : 0;
+  for (const shape of new Set([...Object.keys(mouth), ...Object.keys(playing ? current.curves : {})])) {
+    if (!head.mtAvatar[shape]) continue; // this face has no such control
+    const rest = (hers ? 0.8 : 0.5) * (FACES[mood]?.[shape] ?? 0); // the mood shows less on the mouth while she talks
+    if (playing) mouth[shape] = rest + Math.min(1, Math.max(0, t / 120)) * at(current.curves[shape] ?? NONE, t) * (shape === "jawOpen" ? $("jaw").value : 1);
+    else mouth[shape] = rest + ((mouth[shape] ?? rest) - rest) * Math.exp(-dt / 60); // relax after the last word or an interruption
+    const done = !playing && Math.abs(mouth[shape] - rest) < 0.01;
+    Object.assign(head.mtAvatar[shape], { realtime: done ? null : Math.min(0.9, mouth[shape]), needsUpdate: true });
+    if (done) delete mouth[shape];
+  }
+};
+const NONE = new Float32Array(2);
+
+// Between open and shut, a straight line would take her eyelids through her eyeballs. This bends their path around them.
+const lids = [];
+// How each mood holds her eyelids: the upper lid lowered at the inner or outer corner, and the lower lid raised.
+const LIDS = {
+  wary:    { lidInner: 0.3, lidOuter: 0.12, lidLower: 0.85 },
+  annoyed: { lidInner: 0.62, lidOuter: 0.1, lidLower: 0.8 },
+  sad:     { lidInner: 0.15, lidOuter: 0.8, lidLower: 0 },
+  unsure:  { lidInner: 0, lidOuter: 0, lidLower: 0 },
+  warm:    { lidInner: 0, lidOuter: 0.15, lidLower: 0.75 },
+};
+const held = { lidInner: 0, lidOuter: 0, lidLower: 0 };
+function rollLids(dt) {
+  for (const k in held) held[k] += (LIDS[mood][k] - held[k]) * (1 - Math.exp(-dt / 250)); // settle into a new mood in about half a second
+  for (const { moved, blink, closed, half, side, shapes } of lids) {
+    const f = Math.min(1, moved[blink] + (moved[closed] ?? 0));
+    moved[half] = 4 * f * (1 - f);
+    for (const k in held) moved[shapes[k + side]] = held[k] * (1 - f); // a blink takes over, or the lids would close too far
+  }
+}
+
+let current = null, timer = 0, mood = "wary";
+const buttons = LINES.map(line => {
+  const b = document.createElement("button");
+  b.innerHTML = "<b></b><span></span>";
+  b.firstChild.textContent = line.label; b.lastChild.textContent = line.text;
+  b.disabled = true; b.setAttribute("aria-pressed", "false");
+  b.onclick = () => speak(line, b);
+  $("lines").append(b);
+  return b;
+});
+function quiet() {
+  clearTimeout(timer); head.stopSpeaking(); current = null; $("stop").disabled = true;
+  buttons.forEach(b => b.setAttribute("aria-pressed", "false"));
+}
+async function speak(line, button) {
+  quiet(); const mine = current = {};
+  await head.audioCtx.resume();
+  if (!line.sound) line.sound = await head.audioCtx.decodeAudioData(await (await fetch(`clips/${line.mood}.wav`)).arrayBuffer());
+  if (current !== mine) return;
+  if (!line.curves) {
+    line.parts = soundsOf(line.text).parts;
+    line.curves = mouthCurves(line.parts, timeSounds(line.parts, line.sound), line.sound.duration * 1000);
+  }
+  button.setAttribute("aria-pressed", "true"); $("stop").disabled = false;
+  head.setMood(mood = line.mood); head.lookAtCamera(600);
+  head.speakAudio({ audio: line.sound }); mine.curves = line.curves;
+  timer = setTimeout(quiet, line.sound.duration * 1000 + 700);
+}
+$("stop").onclick = quiet;
+$("jaw").oninput = () => { $("amount").textContent = (+$("jaw").value).toFixed(1); };
+
+// Keep the character in the browser's storage, so it is downloaded only once.
+async function character(url) {
+  const store = await caches.open("face-test");
+  let kept = await store.match(url);
+  if (!kept) {
+    const answer = await fetch(url);
+    if (!answer.ok) throw new Error(`The character file answered ${answer.status}`);
+    const total = +answer.headers.get("content-length"), parts = []; let got = 0;
+    for await (const part of answer.body) { parts.push(part); got += part.length; if (total) say(`Loading the character, ${Math.round(got / total * 100)}%`); }
+    kept = new Response(new Blob(parts)); await store.put(url, kept.clone());
+  }
+  return URL.createObjectURL(await kept.blob());
+}
+
+try {
+  menu.onchange = () => { location.search = "?face=" + menu.value; };
+  const url = hers ? "margaret.glb" : await character(`https://met4citizen.github.io/TalkingHead/avatars/${who}.glb`);
+  // The low blink number stops frowning from half closing her eyes.
+  const droop = hers ? 0 : 0.25;
+  await head.showAvatar({ url, body: "F", avatarMood: "wary", lipsyncLang: "en", baseline: { eyeBlinkLeft: droop, eyeBlinkRight: droop } });
+  if (hers) head.setView("head", { cameraDistance: 0.7, cameraY: 0.3, cameraX: -0.25, cameraRotateX: 0.055 });
+  head.scene.environmentIntensity = 0.55;
+  // The inside of a real mouth is in shadow, and the tongue rests low behind the teeth.
+  // On these characters it sits so high that it hides the front teeth.
+  if (!hers) head.armature.traverse(o => {
+    const part = o.isMesh && o.name.toLowerCase().match(/tongue|teeth/)?.[0];
+    if (!part) return;
+    // Darker the further back it is. Without this the side teeth catch the light and look like fangs.
+    const p = o.geometry.attributes.position, z = Array.from({ length: p.count }, (_, i) => p.getZ(i)), front = z.reduce((a, b) => Math.max(a, b));
+    const [near, far] = part === "tongue" ? [0.35, 0.08] : [1, 0.05], shade = new Float32Array(p.count * 3);
+    z.forEach((v, i) => { const back = Math.min(1, Math.max(0, (front - v - 0.003) / 0.014)); shade.fill(near + (far - near) * back, i * 3, i * 3 + 3); });
+    o.geometry.setAttribute("color", new THREE.BufferAttribute(shade, 3));
+    o.material = o.material.clone(); o.material.vertexColors = true; o.material.color.setScalar(1);
+    if (part === "tongue") o.geometry.translate(0, -0.007, -0.002);
+  });
+  if (hers) head.armature.traverse(o => {
+    const shapes = o.morphTargetDictionary;
+    for (const side of ["Left", "Right"]) if (shapes && `eyeBlink${side}_half` in shapes)
+      lids.push({ moved: o.morphTargetInfluences, blink: shapes["eyeBlink" + side], closed: shapes.eyesClosed, half: shapes[`eyeBlink${side}_half`], side, shapes });
+    // The clear front of the eye only adds a glint of light.
+    if (o.name === "cornea") o.material = new THREE.MeshStandardMaterial({ color: 0, roughness: 0.08, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
+  });
+  say(""); buttons.forEach(b => { b.disabled = false; });
+} catch (error) { console.error(error); say("The character did not load. Check the internet connection and refresh the page."); }
+window.test = { head, LINES, buttons, mouth, now: () => current };
+</script>
+</body>
+</html>
