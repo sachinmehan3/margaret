@@ -226,7 +226,10 @@ const voice = {
 
   // Stops at once. Returns true if Margaret was cut off, which she can't be before she has started.
   stop() {
-    const item = this.current, wasTalking = item?.who === "margaret" && item.began;
+    // Her clips end with up to two seconds of silence, and answering during that isn't talking over her.
+    const item = this.current, unsaid = [item, ...this.queue].some((i) => i?.who === "margaret"
+      && (!i.words.length || i.words.some((w) => !w.classList.contains("said"))));
+    const wasTalking = item?.who === "margaret" && item.began && unsaid;
     clearInterval(this.pen);
     if (wasTalking) {
       // The words on the page are the ones they heard. The rest stay unwritten.
