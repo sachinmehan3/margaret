@@ -4,6 +4,8 @@
 
 **[Watch the 3-minute demo video](https://drive.google.com/file/d/1s0dTJAbcW6G9w0uC2T7WzRxDoJdCnLup/view?usp=sharing)**
 
+**New: [meet the 3D Margaret](https://margaret-5won.onrender.com)**, a later version where she has a face that talks.
+
 No sign-up or key needed. The first load can take a minute, because it runs on a free server. It sounds best in Microsoft Edge or Chrome, with a microphone.
 
 A voice role-play for aged care students. Margaret is a fictional 82-year-old with mild memory loss who doesn't want a shower. You knock on her door, talk to her out loud, and get short feedback on communication, consent and dignity.
@@ -23,13 +25,19 @@ The [one-page note](docs/Sachin_Mehan_Margaret_Note.pdf) covers the design choic
 - **She can still say no.** Respecting that is a good outcome. The feedback never treats a shower as winning.
 - **If the student is genuinely upset, the role-play stops.** A different voice says so and directs them to their trainer. They get support, not a critique. An "I need to stop" button does the same without relying on AI.
 
-## Work in progress: a talking face
+## The newer version: a 3D Margaret
 
-A 3D Margaret who speaks in the browser, with lip sync, blinking and moods. **She isn't on the live site yet.** For now she says five recorded lines.
+**[Talk to the 3D Margaret: margaret-5won.onrender.com](https://margaret-5won.onrender.com)**
 
 [![A 3D Margaret with white hair, round glasses and a purple cardigan, first wary, then warm, with captions as she speaks](docs/talking-face.webp)](https://cdn.jsdelivr.net/gh/sachinmehan3/margaret@main/docs/talking-face.mp4)
 
-**[Watch all five lines with sound (34 seconds)](https://cdn.jsdelivr.net/gh/sachinmehan3/margaret@main/docs/talking-face.mp4)**, or see [how it works and what's missing](https://github.com/sachinmehan3/margaret/tree/talking-face/talking-face) on its own branch. No AI model moves her lips: they follow her words and the timing of the recording.
+This page, the demo video and the note describe the version submitted for review, and that app hasn't changed. The newer one was finished afterwards and has its own site.
+
+- **She talks, blinks and shows five moods.** Her lips follow her words, and no AI model moves them.
+- **A trust bar replaces the door,** so nothing stands in front of her.
+- **Her face needs no paid avatar service.** She is drawn in the visitor's own browser with free tools.
+
+[See how she was made, and what was tried and not used](https://github.com/sachinmehan3/margaret/tree/talking-face#her-3d-face-made-without-a-paid-service), or [watch her five moods with sound (34 seconds)](https://cdn.jsdelivr.net/gh/sachinmehan3/margaret@main/docs/talking-face.mp4).
 
 Her 3D model is adapted from [Cartoon Base Mesh Old Female](https://sketchfab.com/3d-models/cartoon-base-mesh-old-female-free-3d-model-b75f48a4163942188e09311a1ccec0ad) by Lorry Creative, under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
 
