@@ -25,18 +25,34 @@ The [one-page note](docs/Sachin_Mehan_Margaret_Note.pdf) covers the design choic
 - **She can still say no.** Respecting that is a good outcome. The feedback never treats a shower as winning.
 - **If the student is genuinely upset, the role-play stops.** A different voice says so and directs them to their trainer. They get support, not a critique. An "I need to stop" button does the same without relying on AI.
 
-## Her 3D face
+## Her 3D face, made without a paid service
 
-She is drawn in the visitor's browser, so there is no graphics server to pay for. She blinks, looks around, and moves her lips to match her words.
+[![The 3D Margaret, first wary, then warm, with captions as she speaks](docs/talking-face.webp)](https://cdn.jsdelivr.net/gh/sachinmehan3/margaret@main/docs/talking-face.mp4)
 
-- **No AI model moves her lips.** The server looks up how each word sounds in a dictionary of about 125,000 words, and guesses the rest from their spelling. The page then finds when each sound happens in her voice and moves her mouth to match. In a scripted visit this added about 0.04 seconds at most before she spoke.
-- **The browser's own voice moves her lips too,** but it doesn't share its sound, so the timing is a looser guess.
-- **If 3D can't run, five drawings take over.** That covers older browsers, slow computers, slow internet and people who ask for less movement. There is also a switch in Settings. The drawings were made with Gemini and show no real person.
-- **It downloads about 2.8 MB** the first time.
+**[Watch her five moods with sound (34 seconds)](https://cdn.jsdelivr.net/gh/sachinmehan3/margaret@main/docs/talking-face.mp4)**
 
-[How the lip sync works](talking-face) has more, with a test page.
+Hosted avatar services charge by the minute. When checked on 25 December 2026, extra minutes cost US$0.095 at [LiveAvatar](https://www.liveavatar.com/pricing) and US$0.16 at [Anam](https://anam.ai/pricing), for the face alone. This one is drawn in the visitor's own browser with free tools, so it costs nothing per minute and needs no graphics server.
 
-Her 3D model is adapted from [Cartoon Base Mesh Old Female](https://sketchfab.com/3d-models/cartoon-base-mesh-old-female-free-3d-model-b75f48a4163942188e09311a1ccec0ad) by Lorry Creative, under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). **It is for non-commercial use only,** so a real product would need a different character.
+### How it was made
+
+1. **The character.** It started as a free cartoon model with no face controls, no skeleton and no clothes for the part. Scripts running in Blender gave her 47 face shapes, a 67-bone skeleton, white hair, round glasses, a cream blouse and a knitted cardigan, to match the drawings from the first version.
+2. **The lips.** No AI model moves them. The server looks up how each word sounds in a dictionary of about 125,000 words, and guesses the rest from their spelling. The page finds when each sound happens in her voice, then shapes her mouth using rules from published lip sync research. Lips shut on m, b and p, and round early for "oo".
+3. **The moods.** Most of the feeling is in her eyelids. Wary narrows them, annoyed slants them, sad makes them droop, and warm raises the lower lids.
+4. **The conversation.** Her trust and her own words choose the mood, and her mouth stops when the student interrupts. In a scripted visit, working out her lips added about 0.04 seconds at most before she spoke.
+5. **The fallbacks.** The browser's own voice moves her lips too, with looser timing. If 3D can't run, five drawings take over, and the visit carries on. The drawings were made with Gemini and show no real person.
+
+### What was tried and not used
+
+| Option | Why not |
+|---|---|
+| Photo-realistic talking heads (Ampixa, MuseTalk), judged from their demos and published speeds | They looked uncanny or mostly moved the lips, and they need a graphics chip |
+| HeadAudio, which guesses mouth shapes from sound alone | It rarely heard open vowels in this voice, so her jaw looked clenched |
+| NVIDIA Audio2Face, run on a laptop with the same five lines | The difference was small, it needs a graphics server, and these rules were preferred by eye |
+| A more realistic 3D face | A cartoon doesn't pretend to be human, so small mistakes are easier to forgive |
+
+She downloads about 2.8 MB the first time. [More on the lip sync, with a test page and the model scripts](talking-face).
+
+**Credits.** Her model is adapted from [Cartoon Base Mesh Old Female](https://sketchfab.com/3d-models/cartoon-base-mesh-old-female-free-3d-model-b75f48a4163942188e09311a1ccec0ad) by Lorry Creative, under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). It is for non-commercial use only, so a real product would need a different character. [TalkingHead](https://github.com/met4citizen/TalkingHead) and [three.js](https://threejs.org) draw her, the lip rules come from [JALI](https://www.dgp.toronto.edu/~elf/jali.html), and the pronunciations come from the CMU Pronouncing Dictionary.
 
 ## Speed and cost
 
