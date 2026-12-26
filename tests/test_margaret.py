@@ -19,6 +19,7 @@ from app.llm import LLM, parse_json
 from app.persona import LAPSES, REASONS, pick_reason, plan_lapses, system_prompt
 from app.server import STATIC_DIR, create_app, visitor_config
 from app.session import Session, Turn
+from app.sounds import VOWELS, sounds
 from app.text import clean_for_speech, in_text
 from app.trust import Speech
 from app.watcher import Manner, check_safety, read_manner
@@ -911,3 +912,35 @@ def test_running_out_of_letters_is_noticed_and_explained():
     status = asyncio.run(run())
     assert status["exact"] and not status["ready"] and status["letters"] == 15 and status["problem"] == "Today's free allowance ran out"
     assert 230 < status["back_in_minutes"] < 240  # about four hours until there is enough for a whole visit
+
+
+# Her lips -----------------------------------------------------------------
+
+def test_every_word_gets_sounds_her_lips_know():
+    lips = (STATIC_DIR / "lips.js").read_text(encoding="utf-8")
+    line = "Shazza and Priyanka brought scones at 3:30, in 1998. My favourite, Ngaire! Mm, a caf\u00e9 \u2014 o\u2019clock TV zxqv"
+    said = sounds(line)
+    assert len(said) == len(line.split())
+    assert [w for w, s in zip(line.split(), said) if not s] == ["\u2014"]  # only the dash is silent
+    assert all(f'"{mark}"' in lips or f"{mark}: [" in lips for mark in set("".join(said)) - set("\u02c8\u02cc"))
+
+
+@pytest.mark.parametrize("word, same_as", [("favourite,", "favorite"), ("realise", "realize"), ("don\u2019t", "don't"), ("9", "nine"), ("SHOWER!", "shower")])
+def test_spelling_and_punctuation_do_not_change_how_a_word_sounds(word, same_as):
+    assert sounds(word) == sounds(same_as) != [""]
+
+
+def test_a_made_up_name_still_opens_her_mouth():
+    assert any(mark in VOWELS for mark in sounds("Kaelynette")[0])
+
+
+def test_her_lines_carry_their_sounds_for_either_voice():
+    fake = FakeVoice()
+    with visit_with_voice(fake) as ws:
+        ws.send_json({"type": "start"})
+        clip = until(ws, "turn_end")[-1]["clips"][0]
+        assert len(clip["sounds"]) == len(clip["text"].split()) and all(clip["sounds"])
+    with visit_with_voice(fake) as ws:
+        ws.send_json({"type": "start", "voice": "browser"})
+        line = until(ws, "say")[-1]
+        assert "ai" not in line and len(line["sounds"]) == len(line["text"].split())

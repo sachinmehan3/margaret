@@ -22,6 +22,7 @@ from .config import BASE_DIR, PROVIDERS, ModelConfig, Settings, load_settings
 from .ear import NeedsWav, transcribe
 from .llm import LLM, Usage, make_client
 from .mouth import Mouth, split
+from .sounds import sounds, warm_up as load_sounds
 from .persona import OPENING_LINE, pick_reason
 from .session import Session, explain
 from .trust import Speech
@@ -87,6 +88,7 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
     demo_ready = bool(cfg.margaret.api_key and cfg.margaret.model)
     limit = DemoLimit(cfg.max_demo_visits_per_day)
     app = FastAPI(title="Margaret")
+    load_sounds()
 
     @app.middleware("http")
     async def always_current(request, call_next):
@@ -155,9 +157,11 @@ def create_app(settings: Settings | None = None, make_llm=LLM, make_speech=make_
             elif kind == "say" and (lines or (ai_voice and mouth.can_speak())):
                 lines.append(event["text"])
                 event["ai"] = True
+            elif kind == "say":
+                event["sounds"] = sounds(event["text"])  # for her lips
             elif kind == "turn_end" and lines:
                 # The whole reply is one clip, and only words that passed the safety check get here.
-                event["clips"] = [{"id": f"{event['turn']}.{i}", "text": part} for i, part in enumerate(split(" ".join(lines)))]
+                event["clips"] = [{"id": f"{event['turn']}.{i}", "text": part, "sounds": sounds(part)} for i, part in enumerate(split(" ".join(lines)))]
                 lines.clear()
             await tell(event)
             for clip in event.get("clips", ()):

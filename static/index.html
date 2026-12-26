@@ -10,32 +10,33 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;700&display=swap">
   <link rel="stylesheet" href="/static/style.css">
+  <script type="importmap">
+  { "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js/+esm",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/",
+    "talkinghead": "https://cdn.jsdelivr.net/npm/@met4citizen/talkinghead@1.8.2/modules/talkinghead.mjs"
+  } }
+  </script>
 </head>
-<body data-screen="intro" data-stage="shut">
+<body data-screen="intro" data-stage="wary">
   <button class="quiet settings-button" id="open-settings" type="button">Settings</button>
 
-  <main class="corridor">
-    <div class="doorway" aria-hidden="true">
-      <div class="room">
-        <img src="/static/margaret/wary.webp" data-face="wary" alt="">
-        <img src="/static/margaret/warm.webp" data-face="warm" alt="" fetchpriority="low">
-        <img src="/static/margaret/annoyed.webp" data-face="annoyed" alt="" fetchpriority="low">
-        <img src="/static/margaret/sad.webp" data-face="sad" alt="" fetchpriority="low">
-        <img src="/static/margaret/unsure.webp" data-face="unsure" alt="" fetchpriority="low">
-      </div>
-      <div class="door"><span class="glass"></span><span class="plate">Margaret</span><span class="handle"></span></div>
+  <main class="scene">
+    <div class="portrait" aria-hidden="true">
+      <img data-src="/static/margaret/wary.webp" data-face="wary" alt="">
+      <img data-src="/static/margaret/warm.webp" data-face="warm" alt="">
+      <img data-src="/static/margaret/annoyed.webp" data-face="annoyed" alt="">
+      <img data-src="/static/margaret/sad.webp" data-face="sad" alt="">
+      <img data-src="/static/margaret/unsure.webp" data-face="unsure" alt="">
+      <div id="live"></div>
     </div>
 
     <section class="words intro">
       <h1>It's nine in the morning, and Margaret doesn't want a shower.</h1>
       <p>Margaret is 82 and has mild memory loss. She hasn't washed for three days. Your job is to offer her a shower, find out how she feels about it, and respect her answer.</p>
-      <p>Talk to her out loud, as you would with a real resident.</p>
-    </section>
-    <div class="intro begin">
-      <button class="main" id="knock" type="button">Knock on the door</button>
+      <p>Talk to her out loud, as you would with a real resident. The bar below her shows how much she trusts you, and it moves with the way you speak to her.</p>
       <p class="message" id="intro-message" role="alert"></p>
-      <button class="quiet privacy" id="open-privacy" type="button">Margaret isn't real. What happens to what I say?</button>
-    </div>
+    </section>
 
     <section class="words" id="visit" aria-label="Conversation">
       <p class="you" id="you"></p>
@@ -43,15 +44,29 @@
       <p class="status" id="status" role="status"></p>
     </section>
 
-    <div class="controls" id="controls">
-      <button class="main talk" id="talk" type="button"><span id="talk-label">Hold to talk</span></button>
-      <form id="type-form" hidden>
-        <label for="typed">What would you say to Margaret?</label>
-        <div class="row"><input id="typed" type="text" maxlength="600" autocomplete="off"><button class="main" type="submit">Say it</button></div>
-      </form>
-      <button class="quiet" id="toggle-type" type="button">Type instead</button>
-      <button class="quiet" id="finish" type="button">Finish visit</button>
-      <button class="quiet" id="need-stop" type="button">I need to stop</button>
+    <div class="dock">
+      <div class="trust">
+        <p id="trust-title">Her trust in you</p>
+        <div class="meter" id="meter" role="meter" aria-labelledby="trust-title" aria-valuemin="0" aria-valuemax="100" aria-valuenow="35" aria-valuetext="Wary"><span class="fill"></span><span class="shift" id="shift"></span></div>
+        <div class="levels" aria-hidden="true"><span data-level="closed">Closed off</span><span data-level="wary">Wary</span><span data-level="open">Open</span></div>
+      </div>
+
+      <div class="intro begin">
+        <button class="main go" id="knock" type="button">Knock on her door</button>
+        <button class="quiet" id="open-privacy" type="button">Margaret isn't real. What happens to what I say?</button>
+      </div>
+
+      <div class="controls" id="controls">
+        <button class="main go talk" id="talk" type="button"><span id="talk-label">Hold to talk</span></button>
+        <form id="type-form" hidden>
+          <input id="typed" type="text" maxlength="600" autocomplete="off" aria-label="What would you say to Margaret?" placeholder="What would you say to Margaret?"><button class="main go" type="submit">Say it</button>
+        </form>
+        <div class="extras">
+          <button class="quiet" id="toggle-type" type="button">Type instead</button>
+          <button class="quiet" id="finish" type="button">Finish visit</button>
+          <button class="quiet" id="need-stop" type="button">I need to stop</button>
+        </div>
+      </div>
     </div>
   </main>
 
@@ -66,6 +81,7 @@
     <form method="dialog">
       <h2 id="privacy-title">Margaret isn't real</h2>
       <p>She is an AI character. <span id="how-heard">Your browser turns your speech into text, and Chrome and Edge use their own online services to do it.</span> The text goes to <span id="where">an AI provider</span> to write her replies and your feedback.<span id="voice-how"></span><span id="google-note" hidden> If Gemini is used, it is on Google's free plan, so Google may use the text to improve its products and people there may read it.</span> This app doesn't save recordings or conversations. Please don't mention real residents or personal details.</p>
+      <p class="hint">Her 3D character is adapted from <a href="https://sketchfab.com/3d-models/cartoon-base-mesh-old-female-free-3d-model-b75f48a4163942188e09311a1ccec0ad" target="_blank" rel="noopener">Cartoon Base Mesh Old Female</a> by Lorry Creative, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>. Her face shapes, skeleton, colours, clothes and glasses were added.</p>
       <div class="row end"><button class="main" type="submit">Close</button></div>
     </form>
   </dialog>
@@ -82,6 +98,8 @@
       <p class="hint" id="voice-left"></p>
       <p class="hint" id="voice-message" role="status"></p>
       <label class="tick"><input id="trust-sounds" type="checkbox" checked> Play a soft sound when I earn or lose her trust</label>
+      <label class="tick"><input id="show-live" type="checkbox" checked> Show Margaret in 3D</label>
+      <p class="hint" id="live-message" role="status"></p>
       <label for="provider">AI provider</label>
       <select id="provider"></select>
       <div id="own-key" hidden>

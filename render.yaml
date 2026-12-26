@@ -1,7 +1,7 @@
 # Keys marked sync: false are typed into Render's own page, never stored here.
 services:
   - type: web
-    name: margaret
+    name: margaret-3d # not "margaret", so it can never replace the submitted site
     runtime: python
     plan: free
     region: singapore

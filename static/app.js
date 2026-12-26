@@ -1,4 +1,4 @@
-// The page: listens, speaks, and shows Margaret's door. All decisions are made on the server.
+// The page: listens, speaks, and shows Margaret and how much she trusts the student. All decisions are made on the server.
 
 const $ = (id) => document.getElementById(id);
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -19,6 +19,72 @@ const state = {
   releasedAt: null, // when the student stopped talking
   waits: [], // from the student stopping to Margaret's voice starting
 };
+
+// ------------------------------------------------------------ her 3D face
+
+// She is drawn in 3D if this computer can do it, and in the five pictures if it can't.
+// The swap never happens during a visit, so she doesn't change in front of the student.
+const live = {
+  face: null, // what moves her, once she has loaded
+  loading: null,
+  on: false,
+  worker: null,
+  jobs: new Map(), // lines whose lip movements are being worked out
+
+  load() {
+    this.loading ??= (async () => {
+      if (!window.DecompressionStream || !window.WebGL2RenderingContext) throw new Error("This browser can't show her in 3D");
+      const { bringToLife } = await import("/static/face.js");
+      this.face = await bringToLife($("live"), () => this.fail());
+      this.worker = new Worker("/static/lips-worker.js", { type: "module" });
+      this.worker.onmessage = ({ data }) => { this.jobs.get(data.id)?.(data); this.jobs.delete(data.id); };
+      if (document.body.dataset.screen === "intro") this.show();
+      else this.face.rest();
+    })().catch((error) => { console.warn("Using her drawings instead of 3D:", error); this.fail(); });
+    return this.loading;
+  },
+
+  fail() {
+    this.hide();
+    this.face = null;
+    $("live").replaceChildren();
+    $("show-live").checked = false;
+    $("show-live").disabled = true;
+    $("live-message").textContent = "3D doesn't work well on this device, so you'll see drawings of her.";
+  },
+
+  show() {
+    if (!this.face || !$("show-live").checked) return;
+    this.on = true;
+    document.body.classList.remove("drawn");
+    document.body.classList.add("live");
+    this.face.mood(faces.wanted);
+    this.face.wake();
+  },
+
+  hide() {
+    this.on = false;
+    document.body.classList.remove("live");
+    this.face?.rest();
+    this.draw();
+  },
+
+  // Her pictures are only downloaded if they are needed.
+  draw() {
+    for (const img of document.querySelectorAll(".portrait img[data-src]")) { img.src = img.dataset.src; img.removeAttribute("data-src"); }
+    document.body.classList.add("drawn");
+  },
+
+  // How her mouth moves for a line. Without a clip, as with the browser's own voice, the timing is a guess.
+  async lips(item, clip) {
+    if (!this.on || item.who !== "margaret" || !item.sounds) return null;
+    const id = ++this.jobs.last, samples = clip?.getChannelData(0).slice();
+    const answer = new Promise((resolve) => { this.jobs.set(id, resolve); });
+    this.worker.postMessage({ id, text: item.text, sounds: item.sounds, samples, rate: clip?.sampleRate }, samples ? [samples.buffer] : []);
+    return Promise.race([answer, new Promise((r) => { setTimeout(r, 600, null); })]); // her voice matters more than her lips
+  },
+};
+live.jobs.last = 0;
 
 // ---------------------------------------------------------------- speaking
 
@@ -120,9 +186,10 @@ const voice = {
   },
 
   // words: the hidden words on the page that belong to this text, shown one by one as she speaks.
-  say(text, who, turn, clip = null, words = []) {
+  // sounds: how each word is pronounced, for her lips.
+  say(text, who, turn, clip = null, words = [], sounds = null) {
     if (!synth && !clip) { this.heard += ` ${text}`; this.show(words); return; }
-    this.queue.push({ text, who, turn, clip, words, before: "", began: false });
+    this.queue.push({ text, who, turn, clip, words, sounds, before: "", began: false });
     if (!this.current) this.next();
   },
 
@@ -151,7 +218,9 @@ const voice = {
     if (!item) { document.body.classList.remove("speaking"); return; }
     item.before = this.heard;
     const clip = item.clip && await item.clip;
+    const lips = await live.lips(item, clip);
     if (this.current !== item) return; // stopped while waiting
+    item.lips = lips;
     if (clip) this.play(item, clip);
     else this.readAloud(item);
   },
@@ -185,6 +254,7 @@ const voice = {
   finish(item) {
     if (this.current !== item) return; // cancelled
     this.playing = null;
+    live.face?.hush();
     clearInterval(this.pen);
     this.show(item.words);
     this.heard = `${item.before} ${item.text}`;
@@ -200,6 +270,8 @@ const voice = {
     const said = lettersSaid(clip.getChannelData(0), clip.sampleRate, item.text), from = this.sound.currentTime;
     source.start();
     this.begin(item);
+    // The speakers run a little behind the browser's clock, so her lips follow what is coming out of them now.
+    if (live.on && item.who === "margaret") live.face.speak(item.lips?.curves, () => (this.sound.currentTime - (this.sound.outputLatency || this.sound.baseLatency || 0) - from) * 1000);
     this.writeAlong(item, () => said[Math.floor((this.sound.currentTime - from) * 50)] ?? Infinity);
   },
 
@@ -218,8 +290,18 @@ const voice = {
       const from = performance.now();
       this.begin(item);
       this.writeAlong(item, () => letter ?? (performance.now() - from) / 1000 * 14 * speech.rate);
+      if (live.on && item.who === "margaret") live.face.speak(item.lips?.curves, () => reached(performance.now()));
     };
-    speech.onboundary = (e) => { letter = e.charIndex; };
+    // Where her lips are in the guessed timing. Each word the voice reports pulls them back into step.
+    let since = 0, place = 0, off = 0;
+    const reached = (now) => { since ||= now; return place + (now - since) * speech.rate + off * Math.exp(-(now - since) / 80); };
+    speech.onboundary = (e) => {
+      letter = e.charIndex;
+      const start = item.lips?.starts?.[item.text.slice(0, e.charIndex).split(/\s+/).filter(Boolean).length];
+      if (start === undefined || (e.name && e.name !== "word")) return;
+      const now = performance.now(), was = reached(now);
+      since = now; place = start; off = was - start;
+    };
     speech.onend = speech.onerror = () => this.finish(item);
     synth.speak(speech);
   },
@@ -240,6 +322,7 @@ const voice = {
     }
     this.queue = [];
     this.current = null;
+    live.face?.hush();
     this.clips.clear();
     if (this.playing) {
       const { source } = this.playing;
@@ -288,6 +371,7 @@ function startListening() {
   const how = howToListen();
   if (!how) { setTyping(true); status("Voice input isn't available in this browser, so you can type here instead."); return; }
   const interrupted = cutIn();
+  if (live.on) live.face.attend();
   if (how === "record") { record(interrupted); return; }
   const rec = new Recognition();
   rec.lang = "en-AU";
@@ -537,9 +621,20 @@ function playTrust(change) {
   if (way && voice.sound && $("trust-sounds").checked) chime(voice.sound, way);
 }
 
-function showMood({ trust, stage, face }) {
+function showMood({ trust, stage, face, change }) {
+  const before = state.mood.trust;
   state.mood = { trust, stage, face };
   document.body.dataset.stage = stage;
+  document.documentElement.style.setProperty("--trust", `${trust}%`);
+  $("meter").ariaValueNow = trust;
+  $("meter").ariaValueText = { closed: "Closed off", wary: "Wary", open: "Open" }[stage];
+  const shift = $("shift");
+  shift.className = "shift";
+  if (!change || trust === before) return;
+  shift.style.left = `${Math.min(before, trust)}%`;
+  shift.style.width = `${Math.abs(trust - before)}%`;
+  void shift.offsetWidth; // starts the fade again if the last one is still running
+  shift.classList.add(trust > before ? "gain" : "loss");
 }
 
 // The new picture fades in on top while the old one stays solid underneath, so she never
@@ -549,11 +644,12 @@ const FADE_MS = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 900
 
 async function showFace(face) {
   faces.wanted = face;
+  if (live.on) { live.face.mood(face); return; }
   if (faces.busy) return;
   faces.busy = true;
   try {
     while (faces.shown !== faces.wanted) {
-      const next = faces.wanted, img = document.querySelector(`.room img[data-face="${next}"]`);
+      const next = faces.wanted, img = document.querySelector(`.portrait img[data-face="${next}"]`);
       await img.decode(); // never fade in a half-loaded picture
       img.style.zIndex = ++faces.top;
       await img.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: "ease-in-out" }).finished;
@@ -573,11 +669,11 @@ const handlers = {
     for (const word of words) $("line").append($("line").firstChild ? " " : "", word);
     fitWords();
     if (e.ai) state.unspoken.push(...words); // an AI clip follows when the reply is complete
-    else voice.say(e.text, e.voice, e.turn, null, words);
+    else voice.say(e.text, e.voice, e.turn, null, words, e.sounds);
   },
   turn_end(e) {
     showFace(state.mood.face);
-    for (const clip of e.clips ?? []) voice.say(clip.text, "margaret", e.turn, voice.expect(clip.id), state.unspoken.splice(0, clip.text.split(" ").length));
+    for (const clip of e.clips ?? []) voice.say(clip.text, "margaret", e.turn, voice.expect(clip.id), state.unspoken.splice(0, clip.text.split(" ").length), clip.sounds);
   },
   clip(e) { voice.arrived(e.id, e.data); },
   heard(e) {
@@ -597,7 +693,7 @@ const handlers = {
     voice.stop();
     status("");
     $("line").textContent = "";
-    document.body.dataset.stage = "shut";
+    document.body.classList.add("away");
     $("pause-text").textContent = e.text;
     $("pause-resume").hidden = e.level === "urgent";
     $("pause-resume").textContent = e.level === "check" ? "I'm okay, carry on" : e.level === "trouble" ? "Try again" : "Go back to Margaret";
@@ -606,6 +702,7 @@ const handlers = {
     voice.say(e.text, "guide", e.turn);
   },
   resumed() {
+    document.body.classList.remove("away");
     showMood(state.mood);
     $("you").textContent = "";
     status("You're back with Margaret. Carry on when you're ready.");
@@ -641,7 +738,6 @@ function connect() {
 async function knock() {
   $("intro-message").textContent = "";
   $("knock").disabled = true;
-  document.body.classList.add("knocking");
   voice.unlock();
   if (synth && !browserHears) { // Safari only allows speech later if some was started by a click
     const quiet = new SpeechSynthesisUtterance(" ");
@@ -652,6 +748,11 @@ async function knock() {
   try {
     await connect();
     await new Promise((r) => setTimeout(r, 900));
+    if ($("show-live").checked && !live.on) { // still loading, so give her a moment
+      $("knock").textContent = "Waiting for Margaret";
+      await Promise.race([live.load(), new Promise((r) => setTimeout(r, 6000))]);
+    }
+    if (!live.on) live.draw();
     Object.assign(state, { turn: 0, releasedAt: null, waits: [] });
     voice.heard = "";
     for (const id of ["you", "line", "status"]) $(id).textContent = "";
@@ -665,14 +766,17 @@ async function knock() {
     $("intro-message").textContent = "The app's server isn't answering. Check your internet and knock again.";
   } finally {
     $("knock").disabled = false;
-    document.body.classList.remove("knocking");
+    $("knock").textContent = "Knock on her door";
   }
 }
 
 function showScreen(name) {
   document.body.dataset.screen = name;
   if (name !== "visit") { ear.last = null; closeMic(); }
-  if (name === "intro") document.body.dataset.stage = "shut";
+  document.body.classList.remove("away");
+  if (name === "intro") { showMood({ trust: 35, stage: "wary", face: "wary" }); showFace("wary"); }
+  if (name === "report") live.face?.rest(); // no need to draw her when she can't be seen
+  else live.show();
   window.scrollTo(0, 0);
 }
 
@@ -707,16 +811,15 @@ const REASONS = {
   assumed_reason: "you told her what was wrong instead of asking",
 };
 const GOOD = new Set(["acknowledged_feelings", "offered_choice", "asked_permission", "accepted_no", "protected_privacy"]);
-const DOOR_WIDTH = (trust) => (trust < 25 ? 79 : trust < 60 ? 41 : 12); // matches the big door
 
 function effect(step) {
   const up = step.change > 0;
   const named = (good) => step.signals.filter((s) => GOOD.has(s) === good).map((s) => REASONS[s]);
   if (step.change === 0) {
-    // The door can't move further, but what they did still matters.
+    // Her trust can't move further, but what they did still matters.
     const bad = named(false), list = bad.length ? bad : named(true);
-    const door = step.trust === 100 && !bad.length ? "The door was already wide open" : step.trust === 0 ? "She had already shut you out" : "The door stayed as it was";
-    return `${door}${list.length ? `: ${list.join(", ")}` : ""}.`;
+    const same = step.trust === 100 && !bad.length ? "She already trusted you completely" : step.trust === 0 ? "Her trust was already gone" : "Her trust stayed the same";
+    return `${same}${list.length ? `: ${list.join(", ")}` : ""}.`;
   }
   const why = named(up);
   if (!up && step.fast) why.push("you spoke very fast");
@@ -760,10 +863,10 @@ function showReport(e) {
     }
     if (e.journey?.length) {
       const journey = el("section", "", "journey"), list = el("ol");
-      journey.append(el("h2", "How Margaret felt as you talked"), el("p", "The door shows how much she trusted you after each thing you said."));
+      journey.append(el("h2", "How Margaret felt as you talked"), el("p", "Each bar shows how much she trusted you after what you said."));
       for (const step of e.journey) {
         const item = el("li"), mini = el("span", "", "mini"), leaf = el("span"), words = el("div");
-        leaf.style.width = `${DOOR_WIDTH(step.trust)}%`;
+        leaf.style.width = `${step.trust}%`;
         mini.append(leaf);
         words.append(el("span", `\u201c${step.text}\u201d`), el("small", effect(step)));
         item.append(mini, words);
@@ -847,6 +950,10 @@ $("settings").onclose = () => {
     $("intro-message").textContent = "";
   }
 };
+$("show-live").onchange = () => {
+  if (!$("show-live").checked) { live.hide(); showFace(faces.wanted); return; }
+  live.load().then(() => live.show());
+};
 $("mic").onchange = () => { closeMic(); ear.deadMics.clear(); ear.silentHolds = 0; ear.micId = $("mic").value; };
 $("voice").onchange = () => {
   voice.useAi = $("voice").value === "ai";
@@ -899,3 +1006,8 @@ $("pause-stop").onclick = () => { voice.stop(); $("pause").close(); send({ type:
 $("pause-resume").onclick = () => { voice.stop(); $("pause").close(); send({ type: "resume" }); };
 
 loadConfig().catch(() => { $("intro-message").textContent = "The app's server isn't answering. Refresh the page."; });
+
+// Load her 3D face once the page itself is ready. People who ask for less movement or less data get the drawings.
+if (matchMedia("(prefers-reduced-motion: reduce)").matches || navigator.connection?.saveData) { $("show-live").checked = false; live.draw(); }
+else if (document.readyState === "complete") live.load();
+else window.addEventListener("load", () => live.load());
